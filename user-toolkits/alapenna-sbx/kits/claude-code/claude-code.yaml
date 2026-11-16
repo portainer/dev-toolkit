@@ -132,40 +132,43 @@ capabilities:
           description: Ensure ~/.claude and its volumes are agent-owned
 
         # ~/.claude/settings.json, rewritten on every (re)create. No
-        # apiKeyHelper: auth is OAuth only.
+        # apiKeyHelper: auth is OAuth only. Personal settings ported from
+        # alapenna-container/conf/claude-settings.json (outputStyle, prompt
+        # suggestions, deny list); its HUD status line and marketplace plugins
+        # are dropped (the status line goes to the sbx hook).
+        # DISABLE_TELEMETRY / DISABLE_ERROR_REPORTING stop the Datadog and
+        # error-report calls the proxy was denying. Not
+        # CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: it also disables auto-update.
         - command: |
             set -e
-            model='${{ kit.args.model }}'
-            effort='${{ kit.args.reasoningEffort }}'
-            MODEL=''
-            EFFORT=''
-            ENV_BLOCK=''
-            [ -z "$model" ] || MODEL="  \"model\": \"$model\",
-            "
-            case "$effort" in
-              '') ;;
-              max|auto) ENV_BLOCK="  \"env\": { \"CLAUDE_CODE_EFFORT_LEVEL\": \"$effort\" },
-            " ;;
-              *) EFFORT="  \"effortLevel\": \"$effort\",
-            " ;;
-            esac
-            HOOK='{ "type": "command", "command": "/usr/local/bin/sbx-claude-hook claude", "timeout": 10, "async": true }'
-            printf '%s' "{
-              \"themeId\": 1,
-              \"alwaysThinkingEnabled\": true,
-            ${MODEL}${EFFORT}${ENV_BLOCK}
-              \"hooks\": {
-                \"Stop\": [ { \"hooks\": [ $HOOK ] } ],
-                \"StopFailure\": [ { \"hooks\": [ $HOOK ] } ],
-                \"UserPromptSubmit\": [ { \"hooks\": [ $HOOK ] } ],
-                \"Notification\": [ { \"matcher\": \"permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input\", \"hooks\": [ $HOOK ] } ]
-              },
-              \"statusLine\": { \"type\": \"command\", \"command\": \"/usr/local/bin/sbx-claude-hook claude-status\" },
-              \"permissions\": { \"defaultMode\": \"bypassPermissions\" },
-              \"bypassPermissionsModeAccepted\": true,
-              \"skipDangerousModePermissionPrompt\": true
-            }
-            " > /home/agent/.claude/settings.json
+            HOOK='{"type": "command", "command": "/usr/local/bin/sbx-claude-hook claude", "timeout": 10, "async": true}'
+            jq -n --arg model '${{ kit.args.model }}' --arg effort '${{ kit.args.reasoningEffort }}' \
+                  --argjson hook "$HOOK" '
+              {
+                themeId: 1,
+                alwaysThinkingEnabled: true,
+                outputStyle: "Concise",
+                promptSuggestionEnabled: false,
+                env: {DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1"},
+                hooks: {
+                  Stop: [{hooks: [$hook]}],
+                  StopFailure: [{hooks: [$hook]}],
+                  UserPromptSubmit: [{hooks: [$hook]}],
+                  Notification: [{matcher: "permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input", hooks: [$hook]}]
+                },
+                statusLine: {type: "command", command: "/usr/local/bin/sbx-claude-hook claude-status"},
+                permissions: {
+                  defaultMode: "bypassPermissions",
+                  deny: ["Read(**/.env*)", "Read(~/.ssh/**)", "Read(~/.gnupg/**)", "Read(~/.docker/**)"]
+                },
+                bypassPermissionsModeAccepted: true,
+                skipDangerousModePermissionPrompt: true
+              }
+              | if $model == "" then . else . + {model: $model} end
+              | if $effort == "" then .
+                elif ($effort == "max" or $effort == "auto") then .env.CLAUDE_CODE_EFFORT_LEVEL = $effort
+                else . + {effortLevel: $effort} end
+            ' > /home/agent/.claude/settings.json
           user: agent
           description: Seed Claude settings.json
 
