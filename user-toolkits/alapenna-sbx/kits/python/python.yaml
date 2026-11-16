@@ -1,0 +1,58 @@
+# syntax=docker/sandbox-kit:3
+# CPython + uv for the opencode workload (the base ships no Python).
+# - python-build-standalone build at /opt/python (already on the workload's
+#   PATH), so the mixin sets no env. It includes pip, venv and ensurepip.
+# - The build checks both archives against the upstream checksum lists, so a
+#   version bump is an arg change only.
+# - Projects pin their version through kit args.
+schemaVersion: "3"
+displayName: Python (CPython + uv)
+description: >-
+  CPython from python-build-standalone with pip and venv, and uv, with
+  network access to PyPI.
+
+kind: mixin
+
+args:
+  pythonVersion:
+    default: "3.14.10"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: CPython version (must exist in pbsRelease)
+    buildArg: PYTHON_VERSION
+  pbsRelease:
+    default: "20261110"
+    pattern: '^[0-9]{8}$'
+    description: python-build-standalone release tag
+    buildArg: PBS_RELEASE
+  uvVersion:
+    default: "0.13.8"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: uv release
+    buildArg: UV_VERSION
+
+provides:
+  - "python@${{ kit.args.pythonVersion }}"
+  - "uv@${{ kit.args.uvVersion }}"
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - pypi.org:443
+          - files.pythonhosted.org:443
+
+  - type: com.docker.sandbox/agent-context@1
+    optional: true
+    config: &agent-context
+      content: |
+        Python: CPython at /opt/python (`python3`,
+        `pip3`), and `uv`. Prefer `uv` for virtual environments and running
+        scripts (`uv run --with <pkg> script.py`). uv uses this interpreter
+        only and does not download others. PyPI is reachable; other hosts may
+        be blocked (HTTP 403 from the sandbox proxy): ask the user to allow
+        them instead of working around it.
+
+  - type: com.docker.sandbox/agent-context@2
+    optional: true
+    config: *agent-context

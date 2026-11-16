@@ -1,0 +1,42 @@
+# syntax=docker/sandbox-kit:3
+# Rust toolchain (rustc, cargo, rustfmt, clippy) at /usr/local, from the
+# standalone installer checked against its .sha256. No rustup: the version is
+# the kit arg (e.g. a project's rust-toolchain.toml).
+# Needs a C linker, hence `requires: [cc]`.
+schemaVersion: "3"
+displayName: Rust
+description: rustc, cargo, rustfmt and clippy, with access to crates.io.
+
+kind: mixin
+
+args:
+  version:
+    default: "1.98.1"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: Rust release
+    buildArg: RUST_VERSION
+
+provides: ["rust@${{ kit.args.version }}"]
+requires: ["cc"]
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          # crates.io sparse index and crate downloads.
+          - index.crates.io:443
+          - static.crates.io:443
+          - crates.io:443
+
+  - type: com.docker.sandbox/agent-context@1
+    optional: true
+    config: &agent-context
+      content: |
+        Rust is installed at /usr/local (`cargo`, `rustc`, `rustfmt`,
+        `cargo clippy`), without rustup: `rust-toolchain.toml` files are not
+        applied and `rustup` commands are unavailable. crates.io is reachable.
+
+  - type: com.docker.sandbox/agent-context@2
+    optional: true
+    config: *agent-context

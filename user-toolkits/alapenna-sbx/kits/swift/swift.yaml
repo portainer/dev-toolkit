@@ -1,0 +1,75 @@
+# syntax=docker/sandbox-kit:3
+# Swift toolchain (swift, swiftc, sourcekit-lsp, swift-testing) at
+# /usr/local, from the official Debian 13 tarball (GPG-verified). The
+# libraries the toolchain needs at runtime are Debian packages, installed by
+# an install hook (list: swiftly's `debian13` prerequisites, minus what `cc`
+# and the workload already provide). `python3` is listed explicitly:
+# libpython3-dev without recommends brings the library, not the interpreter.
+# No swiftly: the version is the kit arg (e.g. 6.4.2, as Xcode 27.2).
+# Known issue (2026-11-16): SwiftPM's default Swift Build engine can't find
+# swiftc here (it probes <cwd>/swiftc); `--build-system native` works.
+schemaVersion: "3"
+displayName: Swift
+description: The Swift toolchain for Linux with its Debian runtime libraries.
+
+kind: mixin
+
+args:
+  version:
+    default: "6.4.2"
+    pattern: '^[0-9]+\.[0-9]+(\.[0-9]+)?$'
+    description: Swift release (must be published for Debian 13)
+    buildArg: SWIFT_VERSION
+  # The sandbox kernel uses 16 KB pages; the runtime then can't protect its
+  # backtracer and prints a warning on every Swift process. Disabled by
+  # default; set to "" to get the runtime default back.
+  backtrace:
+    default: "enable=no"
+    pattern: '^[a-z=,]*$'
+    description: SWIFT_BACKTRACE value for every process in the sandbox
+    env: SWIFT_BACKTRACE
+
+provides: ["swift@${{ kit.args.version }}"]
+requires: ["cc"]
+
+capabilities:
+  # No runtime hosts: SwiftPM dependencies are per project.
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      install:
+        allow:
+          - deb.debian.org:80
+          - dhi.io:80
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: |
+            set -e
+            export PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              binutils binutils-gold libicu-dev libcurl4-openssl-dev libedit-dev \
+              libsqlite3-dev libncurses-dev libpython3-dev libxml2-dev uuid-dev \
+              tzdata libstdc++-14-dev zip python3
+            rm -rf /var/lib/apt/lists/*
+          user: "0"
+          description: Install the Swift toolchain's Debian dependencies
+
+  - type: com.docker.sandbox/agent-context@1
+    optional: true
+    config: &agent-context
+      content: |
+        Swift is installed at /usr/local (`swift build`, `swift test`,
+        `sourcekit-lsp`) for Linux only: AppKit, SwiftUI, AVFoundation and
+        Xcode builds are not available in this sandbox. `python3` (Debian) is
+        available for stdlib scripts.
+
+        Always pass `--build-system native` to `swift build`, `swift test` and
+        `swift run`: the default Swift Build engine fails in this sandbox with
+        "Unable to discover `swiftc` command line tool info". The deprecation
+        warning the flag prints is expected.
+
+  - type: com.docker.sandbox/agent-context@2
+    optional: true
+    config: *agent-context

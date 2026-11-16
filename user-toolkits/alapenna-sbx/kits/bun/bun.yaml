@@ -1,0 +1,39 @@
+# syntax=docker/sandbox-kit:3
+# bun for the opencode workload, at /usr/local/bin (on every PATH).
+# The build checks the archive against bun's SHASUMS256.txt, so a version
+# bump is an arg change only. Projects pin their version through kit args
+# (e.g. a project's CI pin).
+schemaVersion: "3"
+displayName: bun
+description: The bun JavaScript runtime and package manager, with access to the npm registry.
+
+kind: mixin
+
+args:
+  version:
+    default: "1.4.4"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: bun release
+    buildArg: BUN_VERSION
+
+provides: ["bun@${{ kit.args.version }}"]
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - registry.npmjs.org:443
+
+  - type: com.docker.sandbox/agent-context@1
+    optional: true
+    config: &agent-context
+      content: |
+        bun is installed at /usr/local/bin/bun (and
+        `bunx`). Packages come from registry.npmjs.org; other hosts may be
+        blocked (HTTP 403 from the sandbox proxy): ask the user to allow them
+        instead of working around it.
+
+  - type: com.docker.sandbox/agent-context@2
+    optional: true
+    config: *agent-context

@@ -1,0 +1,47 @@
+# syntax=docker/sandbox-kit:3
+# C toolchain (gcc as `cc`, libc headers, pkg-config) for kits that link
+# native code: rust (linker), swift (C targets, libstdc++), cgo.
+# Declaration-only: Debian packages can't ship in a FROM scratch overlay, so
+# an install hook runs apt-get against the workload's own sources
+# (deb.debian.org and dhi.io over http, checked 2026-11-16). The install
+# network phase is open only while install hooks run.
+schemaVersion: "3"
+displayName: C toolchain (gcc, libc6-dev, pkg-config)
+description: gcc, the C library headers and pkg-config, installed from Debian packages at create.
+
+kind: mixin
+
+# Kit revision, not the gcc version (that one is whatever Debian trixie
+# ships). sbx requires a version on every provides entry.
+version: "1.0.0"
+provides: ["cc"]
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      install:
+        allow: &debian-mirrors
+          - deb.debian.org:80
+          - dhi.io:80
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: |
+            set -e
+            export PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y --no-install-recommends gcc libc6-dev pkg-config
+            rm -rf /var/lib/apt/lists/*
+          user: "0"
+          description: Install gcc, libc6-dev and pkg-config
+
+  - type: com.docker.sandbox/agent-context@1
+    optional: true
+    config: &agent-context
+      content: |
+        A C toolchain is installed: `cc`/`gcc`, libc headers and `pkg-config`.
+
+  - type: com.docker.sandbox/agent-context@2
+    optional: true
+    config: *agent-context
