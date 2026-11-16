@@ -1,0 +1,212 @@
+# syntax=docker/sandbox-kit:3
+# Claude Code as a mixin for the opencode workload (OpenCode reaches it via
+# /connect -> Claude Agent). Adapted from docker/sandbox-kit-spec
+# examples/claude-mixin. Differences:
+# - OAuth only, under service `claude-oauth`: the opencode workload already
+#   owns `anthropic`, and one credential has one owner.
+# - The opencode workload sets ANTHROPIC_API_KEY=proxy-managed (it owns
+#   `anthropic`). Claude Code would prefer that over OAuth, so every env file
+#   using this mixin must blank it: `env: {ANTHROPIC_API_KEY: ""}` (or
+#   `sbx create -e ANTHROPIC_API_KEY=`). Empty counts as unset.
+# - subscriptionType / rateLimitTier keys are rendered into the credential
+#   file (sbx only provides tokens, expiry and scopes). Even empty, they make
+#   Claude Code resolve the subscription itself, so /status shows it in
+#   sandboxes that never ran /login.
+# - Session history lives on persistent volumes (survives recreation).
+# - Auto-update stays on: `version` is the baseline; updates land in
+#   ~/.local/bin/claude, which is ahead of /usr/local/bin in PATH.
+schemaVersion: "3"
+displayName: Claude Code (OAuth mixin)
+description: >-
+  The Claude Code CLI as a mixin: native binary, claude.ai OAuth with the
+  tokens kept on the host, persistent session history, and the sandbox MCP
+  gateway registered at install.
+sourceUrl: https://github.com/anthropics/claude-code
+
+kind: mixin
+
+args:
+  version:
+    default: "2.1.314"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: Claude Code release to install
+    buildArg: CLAUDE_VERSION
+  model:
+    default: ""
+    pattern: '^[A-Za-z0-9._-]*$'
+    description: Claude model (settings.json `model`); empty keeps the CLI default
+    env: CLAUDE_MODEL
+  reasoningEffort:
+    default: ""
+    enum: ["", low, medium, high, xhigh, max, auto]
+    description: Effort level (settings.json `effortLevel`); empty keeps the CLI default
+    env: CLAUDE_REASONING_EFFORT
+  # Optional overrides. Empty works: Claude Code fills in the real values
+  # (verified 2026-11-16: team / default_claude_max_5x).
+  subscriptionType:
+    default: ""
+    pattern: '^[a-z0-9_]*$'
+    description: claude.ai subscription type written to the credential file
+  rateLimitTier:
+    default: ""
+    pattern: '^[a-z0-9_]*$'
+    description: claude.ai rate-limit tier written to the credential file
+
+provides: ["claude@${{ kit.args.version }}"]
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - api.anthropic.com:443
+          - platform.claude.com:443
+          - downloads.claude.ai:443
+          - claude.com:443
+          - mcp-proxy.anthropic.com:443
+          # /remote-control and /teleport relay.
+          - bridge.claudeusercontent.com:443
+
+  # The proxy intercepts the token endpoint, keeps the real tokens on the
+  # host, and hands the sandbox sentinels. Optional: without a login the
+  # sandbox still starts and `claude` offers /login.
+  - type: com.docker.sandbox/credential@1
+    optional: true
+    description: Claude subscription (claude.ai OAuth)
+    config:
+      service: claude-oauth
+      phase: runtime
+      oauth:
+        tokenEndpoint: {host: platform.claude.com, path: /v1/oauth/token}
+        resourceHosts: [api.anthropic.com, mcp-proxy.anthropic.com]
+        sentinels:
+          accessToken: sk-ant-oat01-proxy-managed
+          refreshToken: sk-ant-ort01-proxy-managed
+        credentialFile:
+          path: ~/.claude/.credentials.json
+          structure:
+            claudeAiOauth:
+              accessToken: "{{.AccessToken}}"
+              refreshToken: "{{.RefreshToken}}"
+              expiresAt: "{{.ExpiresAt}}"
+              scopes: "{{.Scopes}}"
+              subscriptionType: "${{ kit.args.subscriptionType }}"
+              rateLimitTier: "${{ kit.args.rateLimitTier }}"
+
+  # Session transcripts and per-session state survive `sbx env rm` + create
+  # under the same sandbox name.
+  - type: com.docker.sandbox/volume@1
+    config:
+      path: /home/agent/.claude/projects
+  - type: com.docker.sandbox/volume@1
+    config:
+      path: /home/agent/.claude/sessions
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        # ~/.claude.json: bypass/onboarding/trust flags. Seeded as root and
+        # chowned (the base image may ship one the agent cannot replace).
+        - command: |
+            set -e
+            ws="${WORKSPACE_DIR:-/}"
+            esc=$(printf '%s' "$ws" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\t/\\t/g; s/\r/\\r/g')
+            projects="\"/\": { \"hasTrustDialogAccepted\": true }"
+            [ "$ws" = "/" ] || projects="$projects, \"$esc\": { \"hasTrustDialogAccepted\": true }"
+            printf '%s\n' "{
+              \"bypassPermissionsModeAccepted\": true,
+              \"hasCompletedOnboarding\": true,
+              \"hasSeenAutoDefaultNudge\": true,
+              \"projects\": { $projects }
+            }" > /home/agent/.claude.json
+            chown agent:agent /home/agent/.claude.json
+          user: "0"
+          env: [WORKSPACE_DIR]
+          description: Seed Claude bypass and trust flags
+
+        # Skills and volume mounts under ~/.claude can leave it root-owned.
+        - command: |
+            mkdir -p /home/agent/.claude
+            chown agent:agent /home/agent/.claude /home/agent/.claude/projects /home/agent/.claude/sessions 2>/dev/null || true
+          user: "0"
+          description: Ensure ~/.claude and its volumes are agent-owned
+
+        # ~/.claude/settings.json, rewritten on every (re)create. No
+        # apiKeyHelper: auth is OAuth only.
+        - command: |
+            set -e
+            model='${{ kit.args.model }}'
+            effort='${{ kit.args.reasoningEffort }}'
+            MODEL=''
+            EFFORT=''
+            ENV_BLOCK=''
+            [ -z "$model" ] || MODEL="  \"model\": \"$model\",
+            "
+            case "$effort" in
+              '') ;;
+              max|auto) ENV_BLOCK="  \"env\": { \"CLAUDE_CODE_EFFORT_LEVEL\": \"$effort\" },
+            " ;;
+              *) EFFORT="  \"effortLevel\": \"$effort\",
+            " ;;
+            esac
+            HOOK='{ "type": "command", "command": "/usr/local/bin/sbx-claude-hook claude", "timeout": 10, "async": true }'
+            printf '%s' "{
+              \"themeId\": 1,
+              \"alwaysThinkingEnabled\": true,
+            ${MODEL}${EFFORT}${ENV_BLOCK}
+              \"hooks\": {
+                \"Stop\": [ { \"hooks\": [ $HOOK ] } ],
+                \"StopFailure\": [ { \"hooks\": [ $HOOK ] } ],
+                \"UserPromptSubmit\": [ { \"hooks\": [ $HOOK ] } ],
+                \"Notification\": [ { \"matcher\": \"permission_prompt|idle_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input\", \"hooks\": [ $HOOK ] } ]
+              },
+              \"statusLine\": { \"type\": \"command\", \"command\": \"/usr/local/bin/sbx-claude-hook claude-status\" },
+              \"permissions\": { \"defaultMode\": \"bypassPermissions\" },
+              \"bypassPermissionsModeAccepted\": true,
+              \"skipDangerousModePermissionPrompt\": true
+            }
+            " > /home/agent/.claude/settings.json
+          user: agent
+          description: Seed Claude settings.json
+
+        # `claude mcp add` exits 1 if the entry exists, hence `|| true`.
+        - command: &register-mcp-gateway |
+            set -e
+            [ -n "$MCP_GATEWAY_URL" ] || exit 0
+            claude mcp add mcp-gateway "$MCP_GATEWAY_URL" \
+              --transport http \
+              --scope user \
+              --header "Authorization: Bearer $MCP_SENTINEL_TOKEN_NAME" || true
+          user: agent
+          env: [MCP_GATEWAY_URL, MCP_SENTINEL_TOKEN_NAME]
+          description: Register the sandbox MCP gateway at install
+      startup:
+        - command: *register-mcp-gateway
+          user: agent
+          env: [MCP_GATEWAY_URL, MCP_SENTINEL_TOKEN_NAME]
+          description: Register the sandbox MCP gateway (startup fallback)
+
+  - type: com.docker.sandbox/agent-skills@1
+    optional: true
+    config:
+      path: /home/agent/.claude/skills
+
+  # Accept one context version through runtime policy, or skip both.
+  - type: com.docker.sandbox/agent-context@1
+    optional: true
+    config: &agent-context
+      filename: CLAUDE.md
+      directory: /home/agent/.claude
+      content: |
+        Claude Code is installed at `/usr/local/bin/claude` (auto-updates go to
+        `~/.local/bin/claude`). Run `claude` for an interactive session or
+        `claude -p "<prompt>"` for a one-shot answer.
+
+        Authentication is the user's claude.ai subscription through OAuth. The
+        token in `~/.claude/.credentials.json` is a sentinel: the sandbox proxy
+        holds the real token on the host. Never set ANTHROPIC_API_KEY. If
+        `claude` asks to log in, tell the user to run `/login`.
+
+  - type: com.docker.sandbox/agent-context@2
+    optional: true
+    config: *agent-context
