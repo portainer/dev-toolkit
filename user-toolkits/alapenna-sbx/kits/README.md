@@ -19,8 +19,10 @@ Background and the reasons behind each choice are in [`../README.md`](../README.
 | `rust` | rustc, cargo, rustfmt, clippy (no rustup); requires `cc` | `version` (1.98.1) | crates.io |
 | `swift` | Swift toolchain + its Debian libraries, python3; requires `cc` | `version` (6.4.2), `backtrace` | none |
 | `git-signing` | **Vendored verbatim** from `docker/sandbox-kit-spec` `examples/git-signing` @ `06ac386` (sha256 `0d1fba64…1993`); don't edit, re-copy to update. Signs commits and tags with the agent's first key (bounded to `git` signatures). **Needs an agent**: go through `../bin/sbox` | none | none |
+| `git-identity` | Asks sbx for the user's git name and email (`git-identity@1`, required), so signatures can show Verified on GitHub | none | none |
 
-GitHub over SSH comes from Docker's published kit, used by reference rather than copied:
+GitHub over SSH comes from Docker's published kit, used by reference rather than copied (in env
+files, `- sbx/github-ssh:1.1.1` is enough; add the digest to pin):
 `docker.io/sbx/github-ssh:1.1.1@sha256:134559cb65efb99c34544be05a9290abc3a800889be0c624f1806d4641c9458b`
 (agent bounded to `git@github.com` logins, GitHub host keys from `api.github.com/meta` at install,
 runtime `github.com`). Pair it with `git-signing`: the two agent grants merge into one.
