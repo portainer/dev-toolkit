@@ -18,7 +18,15 @@ Background and the reasons behind each choice are in [`../README.md`](../README.
 | `cc` | gcc, libc6-dev, pkg-config (apt at create) | none | none |
 | `rust` | rustc, cargo, rustfmt, clippy (no rustup); requires `cc` | `version` (1.98.1) | crates.io |
 | `swift` | Swift toolchain + its Debian libraries, python3; requires `cc` | `version` (6.4.2), `backtrace` | none |
-| `git-signing` | SSH tag (and commit) signing and GitHub over SSH through the forwarded agent (bounded: `git` signatures, `git@github.com` logins), pinned GitHub host keys, git identity. **Needs an agent**: go through `../bin/sbox` | `signingKey` (empty = agent's first key), `signCommits` (`false`) | `github.com:22` |
+| `git-signing` | **Vendored verbatim** from `docker/sandbox-kit-spec` `examples/git-signing` @ `06ac386` (sha256 `0d1fba64…1993`); don't edit, re-copy to update. Signs commits and tags with the agent's first key (bounded to `git` signatures). **Needs an agent**: go through `../bin/sbox` | none | none |
+
+GitHub over SSH comes from Docker's published kit, used by reference rather than copied:
+`docker.io/sbx/github-ssh:1.1.1@sha256:134559cb65efb99c34544be05a9290abc3a800889be0c624f1806d4641c9458b`
+(agent bounded to `git@github.com` logins, GitHub host keys from `api.github.com/meta` at install,
+runtime `github.com`). Pair it with `git-signing`: the two agent grants merge into one.
+
+`git-signing` signs with the **first key the agent lists**, i.e. the first key in the `sbox`
+profile file: list the GitHub key first.
 
 Version args are checked against the upstream checksum list (or signature) at build time, so a
 version bump never needs a checksum edit.

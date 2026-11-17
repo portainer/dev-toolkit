@@ -1,98 +1,35 @@
 # syntax=docker/sandbox-kit:3
-# SSH commit/tag signing and GitHub over SSH, through the forwarded agent.
-# Adapted from docker/sandbox-kit-spec examples/git-signing and
-# examples/github-ssh (main @ 06ac386), which this mostly matches:
-# - Bounded agent grant: git signatures and logins as git@github.com
-#   (clone, fetch, push, submodules over SSH); no other server or
-#   namespace. A project kit that needs more (hosts by IP) adds
-#   an unrestricted runtime entry; per the spec, entries for the same phase
-#   merge and unrestricted wins.
-# - github.com:22 allowed at runtime, replacing the global
-#   `sbx policy allow network github.com:22`.
-# Differences from upstream:
-# - GitHub's host keys (api.github.com/meta, checked 2026-11-17) go to the
-#   system-wide /etc/ssh/ssh_known_hosts from a root install hook, not the
-#   agent's ~/.ssh/known_hosts.
-# - The signing key is pinned by the `signingKey` arg (the public key, not
-#   secret). Empty falls back to the first key the agent lists, which is
-#   wrong in a profile holding several keys.
-# - Tags are always signed; commits only with `signCommits=true` (only
-#   release tags need a signature).
-# - Asks for the user's git identity (optional), since GitHub shows a
-#   signature as Verified only when the committer email is one of the
-#   account's verified emails.
-# Hooks use absolute paths: they see only the env they declare.
 schemaVersion: "3"
-displayName: Git signing and GitHub SSH
+displayName: Git commit signing
 description: >-
-  Signs git tags (and optionally commits) with the user's SSH key through
-  the forwarded agent, and lets git reach github.com over SSH with pinned
-  host keys. The agent may make git signatures and GitHub logins, nothing
-  else.
+  Signs the agent's git commits and tags with the user's SSH key, through
+  the SSH agent the runtime exposes. The agent may make git signatures and
+  nothing else: no logins, no other namespaces, and no network.
 
 kind: mixin
-version: "1.0.0"
 provides: ["git-signing@1.0.0"]
-
-args:
-  signingKey:
-    default: ""
-    pattern: '((ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,2})?'
-    description: >-
-      Public key used for signing, as "<type> <base64>" (no comment). Empty
-      uses the first key the agent lists.
-  signCommits:
-    default: "false"
-    enum: ["true", "false"]
-    description: Sign every commit too (tags are always signed)
+version: "1.0.0"
 
 capabilities:
-  # Required: signing is on by default, so creation fails without an agent
-  # rather than producing a sandbox whose tags can't be signed. `sbox`
-  # always exports SSH_AUTH_SOCK before calling sbx.
+  # Git's SSH signing makes namespaced signatures in the namespace `git`
+  # and nothing else, so that is the whole grant: the key cannot log in
+  # anywhere or sign in another namespace from this sandbox. Signing is
+  # enabled below, so creation requires an agent.
   - type: com.docker.sandbox/ssh-agent@1
-    description: Sign git tags and commits, and log in to GitHub as git@github.com
+    description: Sign git commits and tags with the user's SSH key
     config:
       phase: runtime
       unrestricted: false
       sign: [git]
-      authenticate: [git@github.com]
-
-  - type: com.docker.sandbox/git-identity@1
-    optional: true
-    description: Attribute commits and tags to the user's git identity
-
-  - type: com.docker.sandbox/network-policy@1
-    config:
-      runtime:
-        allow:
-          - github.com:22
 
   - type: com.docker.sandbox/lifecycle@1
     config:
-      install:
-        - command: |
-            set -e
-            mkdir -p /etc/ssh
-            f=/etc/ssh/ssh_known_hosts
-            touch "$f"
-            sed -i '/^github\.com /d' "$f"
-            cat >> "$f" <<'EOF'
-            github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
-            github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
-            github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
-            EOF
-            chmod 0644 "$f"
-          user: "0"
-          description: Pin GitHub's SSH host keys system-wide
-
       startup:
-        # Fill only missing keys of the XDG git config; ~/.gitconfig (where
-        # git-identity@1 writes user.name/email) and repo config still win.
+        # Fill only missing XDG defaults; ~/.gitconfig still takes precedence.
         - command: |
             set -eu
-            config=/home/agent/.config/git/config
-            mkdir -p /home/agent/.config/git
+            config="${XDG_CONFIG_HOME:-$HOME/.config}/git/config"
+            mkdir -p "$(dirname "$config")"
             set_default() {
               if git config --file "$config" --get "$1" >/dev/null; then
                 return
@@ -103,39 +40,30 @@ capabilities:
               git config --file "$config" "$1" "$2"
             }
             set_default gpg.format ssh
-            key='${{ kit.args.signingKey }}'
-            if [ -n "$key" ]; then
-              set_default user.signingkey "key::$key"
-            else
-              set_default gpg.ssh.defaultKeyCommand 'ssh-add -L'
-            fi
+            set_default gpg.ssh.defaultKeyCommand 'ssh-add -L'
+            set_default commit.gpgsign true
             set_default tag.gpgsign true
-            set_default commit.gpgsign '${{ kit.args.signCommits }}'
-          user: agent
-          description: Merge missing SSH signing defaults into the XDG git config
+          env: [XDG_CONFIG_HOME]
+          description: Merge missing signing defaults without replacing user settings
 
+  # Accept one context version through runtime policy, or skip both.
+  # Accepting both conflicts; optionality does not express alternatives.
   - type: com.docker.sandbox/agent-context@1
     optional: true
     config: &agent-context
       content: |
-        # Git signing and GitHub over SSH
+        # Git commit signing
 
-        Tags you create are signed with the user's SSH key through the agent at
-        `$SSH_AUTH_SOCK`, without `-s`. Commits are signed only if
-        `git config commit.gpgsign` says `true`.
+        Commits and tags you make are signed with the user's SSH key, through the
+        agent at `$SSH_AUTH_SOCK`. You do not need to pass `-S`.
 
-        - Use SSH remotes for GitHub (`git@github.com:owner/repo.git`). Pushes
-          over HTTPS are not authorized.
-        - Unless a project's own notes grant more, the agent signs git
-          signatures and GitHub logins only, and refuses other servers and
-          signature namespaces; do not work around that.
-        - GitHub's host keys are pinned in `/etc/ssh/ssh_known_hosts`. If ssh
-          reports a changed host key, stop and tell the user; never disable
-          host key checking.
-        - If `ssh-add -L` reports no agent or no identities, ask the user to
-          reconnect before signing or pushing.
-        - A signature does not mean the user reviewed the change. Say which
-          commits and tags you made.
+        - The agent signs git signatures only. It will not log in to servers or
+          sign anything else, so do not try to use it for `ssh` or `ssh-keygen -Y
+          sign` with another namespace.
+        - If `ssh-add -L` reports no agent or no identities, signing is not
+          available: ask the user to reconnect the agent before committing.
+        - Signing a commit does not mean the user reviewed it. Say which commits
+          you made.
 
   - type: com.docker.sandbox/agent-context@2
     optional: true
