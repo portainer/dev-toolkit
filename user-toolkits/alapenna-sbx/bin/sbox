@@ -1,0 +1,245 @@
+#!/bin/bash
+# sbox: run sbx with the right SSH agent for each sandbox.
+#
+# sbx forwards the agent of whichever client last created, started, joined
+# or exec'd into a sandbox, sandbox-wide. So each
+# sandbox is bound to one SSH profile, each profile has its own ssh-agent
+# and socket holding only its keys, and every sbx call for a bound sandbox
+# goes through here with SSH_AUTH_SOCK set to that profile's socket.
+#
+# Config, under ${SBOX_CONFIG:-~/.config/alapenna-sbx}:
+#   profiles/<profile>   private key paths, one per line (# comments, ~ ok)
+#   sandboxes.conf       "<sandbox> <profile> [<project dir>]" per line
+#
+# Commands:
+#   sbox <sandbox> [sbx env run args]  start/reuse the profile agent, then
+#                          `sbx env run` in the project dir, or
+#                          `sbx run --name <sandbox>` when it has none
+#   sbox exec <sandbox> [sbx exec args]       sbx exec <sandbox> … with the agent
+#   sbox with <profile> <sbx args…>    any sbx command with that profile's agent
+#                          (test sandboxes); refuses a bound sandbox of
+#                          another profile
+#   sbox agent <profile>   start the agent, load missing keys, list fingerprints
+#   sbox ls                bound sandboxes and agent state
+#   sbox shell-init        zsh/bash function refusing bare `sbx` on bound
+#                          sandboxes: eval "$(sbox shell-init)" in ~/.zshrc
+#
+# Env: SBOX_KEY_LIFETIME (default 8h), SBOX_AGENT_DIR (default ~/.ssh/agents).
+# Keys are added without -c (no confirmation) and with a -t lifetime; on
+# macOS their passphrases come from the Keychain (--apple-use-keychain).
+# Runs under macOS's /bin/bash 3.2.
+
+set -euo pipefail
+
+CONFIG_DIR=${SBOX_CONFIG:-$HOME/.config/alapenna-sbx}
+AGENT_DIR=${SBOX_AGENT_DIR:-$HOME/.ssh/agents}
+LIFETIME=${SBOX_KEY_LIFETIME:-8h}
+SBX=${SBOX_SBX:-sbx}
+
+if [ "$(uname -s)" = Darwin ]; then
+  # Apple's builds: Homebrew OpenSSH has no Keychain support.
+  SSH_ADD=/usr/bin/ssh-add SSH_AGENT=/usr/bin/ssh-agent
+  ADD_FLAGS=(--apple-use-keychain)
+else
+  SSH_ADD=ssh-add SSH_AGENT=ssh-agent
+  ADD_FLAGS=()
+fi
+
+die() { printf 'sbox: %s\n' "$*" >&2; exit 1; }
+note() { printf 'sbox: %s\n' "$*" >&2; }
+
+expand_path() {
+  case $1 in
+    "~") printf '%s\n' "$HOME" ;;
+    "~/"*) printf '%s/%s\n' "$HOME" "${1#\~/}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+# Prints "<profile> <project dir or empty>" for a bound sandbox.
+sandbox_entry() {
+  local conf=$CONFIG_DIR/sandboxes.conf name profile dir
+  [ -f "$conf" ] || return 1
+  while read -r name profile dir; do
+    case $name in ""|"#"*) continue ;; esac
+    if [ "$name" = "$1" ]; then
+      [ -n "$profile" ] || die "sandboxes.conf: no profile for $name"
+      printf '%s %s\n' "$profile" "$dir"
+      return 0
+    fi
+  done <"$conf"
+  return 1
+}
+
+profile_keys() {
+  local file=$CONFIG_DIR/profiles/$1 line
+  [ -f "$file" ] || die "no profile '$1' ($file)"
+  while read -r line; do
+    case $line in ""|"#"*) continue ;; esac
+    expand_path "$line"
+  done <"$file"
+}
+
+sock_for() {
+  case $1 in
+    *[!A-Za-z0-9_-]*|"") die "bad profile name '$1'" ;;
+  esac
+  printf '%s/%s.sock\n' "$AGENT_DIR" "$1"
+}
+
+fingerprint() {
+  local pub=$1
+  [ -f "$1.pub" ] && pub=$1.pub
+  ssh-keygen -lf "$pub" | awk '{print $2}'
+}
+
+# Starts the profile's agent if needed and loads its missing keys.
+# Prints the socket path.
+ensure_agent() {
+  local profile=$1 sock rc=0 loaded key fp missing=() wanted=""
+  sock=$(sock_for "$profile")
+  mkdir -p "$AGENT_DIR"
+  chmod 700 "$AGENT_DIR"
+
+  SSH_AUTH_SOCK=$sock "$SSH_ADD" -l >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    # No agent answering on the socket (never started, or stale).
+    rm -f "$sock"
+    "$SSH_AGENT" -a "$sock" -t "$LIFETIME" >/dev/null
+    note "started agent '$profile' ($sock)"
+  fi
+
+  # An empty agent prints "The agent has no identities." on stdout.
+  loaded=$(SSH_AUTH_SOCK=$sock "$SSH_ADD" -l 2>/dev/null | awk '$2 ~ /^SHA256:/ {print $2}') || true
+  while read -r key; do
+    [ -n "$key" ] || continue
+    [ -f "$key" ] || die "profile '$profile': key not found: $key"
+    fp=$(fingerprint "$key")
+    wanted="$wanted $fp"
+    printf '%s\n' "$loaded" | grep -qxF "$fp" || missing+=("$key")
+  done < <(profile_keys "$profile")
+
+  if [ "${#missing[@]}" -gt 0 ]; then
+    SSH_AUTH_SOCK=$sock "$SSH_ADD" ${ADD_FLAGS[@]+"${ADD_FLAGS[@]}"} -t "$LIFETIME" "${missing[@]}" >&2
+  fi
+
+  # Keys outside the profile (added by hand) would reach the sandbox too.
+  for fp in $loaded; do
+    case " $wanted " in
+      *" $fp "*) ;;
+      *) note "warning: agent '$profile' holds a key outside its profile ($fp); remove it with: SSH_AUTH_SOCK=$sock ssh-add -D, then rerun" ;;
+    esac
+  done
+  printf '%s\n' "$sock"
+}
+
+# Refuses when a bound sandbox named in the args belongs to another profile.
+check_args_profile() {
+  local profile=$1 arg entry
+  shift
+  for arg in "$@"; do
+    entry=$(sandbox_entry "$arg") || continue
+    [ "${entry%% *}" = "$profile" ] ||
+      die "sandbox '$arg' is bound to profile '${entry%% *}', not '$profile'"
+  done
+}
+
+run_sbx() {
+  local sock=$1
+  shift
+  SSH_AUTH_SOCK=$sock SBOX_ACTIVE=1 exec "$SBX" "$@"
+}
+
+cmd_sandbox() {
+  local name=$1 entry profile dir sock
+  shift
+  entry=$(sandbox_entry "$name") || die "'$name' is not in $CONFIG_DIR/sandboxes.conf"
+  profile=${entry%% *}
+  dir=${entry#* }
+  sock=$(ensure_agent "$profile")
+  if [ -n "$dir" ]; then
+    dir=$(expand_path "$dir")
+    cd "$dir" || die "project dir not found: $dir"
+    run_sbx "$sock" env run "$@"
+  else
+    run_sbx "$sock" run --name "$name" "$@"
+  fi
+}
+
+cmd_ls() {
+  local conf=$CONFIG_DIR/sandboxes.conf name profile dir sock state
+  [ -f "$conf" ] || die "no $conf"
+  printf '%-16s %-12s %-10s %s\n' SANDBOX PROFILE AGENT DIR
+  while read -r name profile dir; do
+    case $name in ""|"#"*) continue ;; esac
+    sock=$(sock_for "$profile")
+    if SSH_AUTH_SOCK=$sock "$SSH_ADD" -l >/dev/null 2>&1; then state=keys
+    elif [ -S "$sock" ]; then state=empty
+    else state=down; fi
+    printf '%-16s %-12s %-10s %s\n' "$name" "$profile" "$state" "$dir"
+  done <"$conf"
+}
+
+cmd_shell_init() {
+  local self
+  self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+  cat <<EOF
+# Refuse bare sbx calls on sandboxes bound by sbox (they would swap the
+# sandbox's forwarded SSH agent). Bypass: command sbx …
+sbx() {
+  local a
+  case "\${1:-}" in
+    run|exec|create|start|attach|env)
+      for a in "\$@"; do
+        if "$self" _bound "\$a"; then
+          echo "sbx: '\$a' is managed by sbox; use: sbox \$a | sbox exec \$a … (or: command sbx …)" >&2
+          return 1
+        fi
+      done
+      if [ "\$1" = env ] && "$self" _bound_dir "\$PWD"; then
+        echo "sbx: this directory's sandbox is managed by sbox; use: sbox <sandbox> (or: command sbx …)" >&2
+        return 1
+      fi ;;
+  esac
+  command sbx "\$@"
+}
+EOF
+}
+
+# True when some bound sandbox uses this directory as its project dir.
+bound_dir() {
+  local conf=$CONFIG_DIR/sandboxes.conf name profile dir
+  [ -f "$conf" ] || return 1
+  while read -r name profile dir; do
+    case $name in ""|"#"*) continue ;; esac
+    [ -n "$dir" ] && [ "$(expand_path "$dir")" = "$1" ] && return 0
+  done <"$conf"
+  return 1
+}
+
+usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+[ $# -gt 0 ] || usage 1
+case $1 in
+  -h|--help|help) usage ;;
+  agent)
+    [ $# -eq 2 ] || die "usage: sbox agent <profile>"
+    sock=$(ensure_agent "$2")
+    SSH_AUTH_SOCK=$sock "$SSH_ADD" -l || true ;;
+  with)
+    [ $# -ge 3 ] || die "usage: sbox with <profile> <sbx args…>"
+    profile=$2; shift 2
+    check_args_profile "$profile" "$@"
+    run_sbx "$(ensure_agent "$profile")" "$@" ;;
+  exec)
+    [ $# -ge 2 ] || die "usage: sbox exec <sandbox> [sbx exec args]"
+    entry=$(sandbox_entry "$2") || die "'$2' is not in $CONFIG_DIR/sandboxes.conf"
+    name=$2; shift 2
+    run_sbx "$(ensure_agent "${entry%% *}")" exec "$name" "$@" ;;
+  ls) cmd_ls ;;
+  shell-init) cmd_shell_init ;;
+  _bound) sandbox_entry "${2:-}" >/dev/null ;;
+  _bound_dir) bound_dir "${2:-}" ;;
+  -*) usage 1 ;;
+  *) cmd_sandbox "$@" ;;
+esac

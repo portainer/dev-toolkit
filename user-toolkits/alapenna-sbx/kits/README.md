@@ -18,6 +18,7 @@ Background and the reasons behind each choice are in [`../README.md`](../README.
 | `cc` | gcc, libc6-dev, pkg-config (apt at create) | none | none |
 | `rust` | rustc, cargo, rustfmt, clippy (no rustup); requires `cc` | `version` (1.98.1) | crates.io |
 | `swift` | Swift toolchain + its Debian libraries, python3; requires `cc` | `version` (6.4.2), `backtrace` | none |
+| `git-signing` | SSH tag (and commit) signing and GitHub over SSH through the forwarded agent (bounded: `git` signatures, `git@github.com` logins), pinned GitHub host keys, git identity. **Needs an agent**: go through `../bin/sbox` | `signingKey` (empty = agent's first key), `signCommits` (`false`) | `github.com:22` |
 
 Version args are checked against the upstream checksum list (or signature) at build time, so a
 version bump never needs a checksum edit.
