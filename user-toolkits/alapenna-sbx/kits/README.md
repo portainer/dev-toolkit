@@ -48,6 +48,9 @@ inside a long-lived sandbox, `kitbuilder`, reached over SSH.
 
 ```sh
 brew install docker docker-buildx            # CLIs only, no engine
+# Homebrew's buildx is a CLI plugin outside Docker's search path (formula caveat):
+# ~/.docker/config.json needs "cliPluginsExtraDirs": ["$HOMEBREW_PREFIX/lib/docker/cli-plugins"]
+# with $HOMEBREW_PREFIX expanded (/opt/homebrew on Apple silicon). Check: docker buildx version
 sbx setup ssh                                # adds Host *.sbx to ~/.ssh/config
 sbx create --name kitbuilder shell           # mountless; runs its own Docker daemon
 docker buildx create --name sbx-kits-remote --driver docker-container ssh://kitbuilder.sbx --use

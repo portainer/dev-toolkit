@@ -1,0 +1,32 @@
+#!/bin/bash
+# sbx-mcp-tools <sandbox>: list the tools a sandbox's MCP gateway exposes,
+# i.e. which host MCP servers that sandbox can actually reach.
+# Runs an MCP initialize + tools/list against $MCP_GATEWAY_URL inside the
+# sandbox; prints tool names only (no tokens). Uses `sbx exec`, so
+# for a sandbox bound by sbox prefer: SBX_EXEC="sbox exec" sbx-mcp-tools …
+set -euo pipefail
+[ $# -eq 1 ] || { echo "usage: sbx-mcp-tools <sandbox>" >&2; exit 2; }
+
+# shellcheck disable=SC2016  # expanded inside the sandbox
+probe='
+set -eu
+[ -n "${MCP_GATEWAY_URL:-}" ] || { echo "no MCP_GATEWAY_URL in this sandbox" >&2; exit 1; }
+rpc() {
+  set -- -s -X POST "$MCP_GATEWAY_URL" \
+    -H "Authorization: Bearer ${MCP_SENTINEL_TOKEN_NAME:-}" \
+    -H "Content-Type: application/json" \
+    -H "Accept: application/json, text/event-stream" "$@"
+  if [ -n "${sid:-}" ]; then set -- "$@" -H "Mcp-Session-Id: $sid"; fi
+  curl "$@"
+}
+hdr=$(mktemp)
+sid=
+rpc -D "$hdr" -o /dev/null -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"sbx-mcp-tools\",\"version\":\"1\"}}}"
+sid=$(tr -d "\r" < "$hdr" | awk -F": " "tolower(\$1)==\"mcp-session-id\" {print \$2}")
+rm -f "$hdr"
+rpc -o /dev/null -d "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+rpc -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}" |
+  sed -n -e "s/^data: //" -e "/^{/p" |
+  jq -r "(.result.tools // [])[] | .name" | sort
+'
+${SBX_EXEC:-sbx exec} "$1" -- sh -c "$probe"
