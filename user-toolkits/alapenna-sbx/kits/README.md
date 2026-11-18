@@ -71,7 +71,8 @@ Run from this directory. sbx rebuilds a kit when its directory changes (cache ke
 hash and args) and reuses the cached build otherwise.
 
 ```sh
-sbx create --name t1 -e ANTHROPIC_API_KEY= --kit ./claude-code --kit ./python opencode
+SBX_KIT_BUILDER=sandbox sbx create --name t1 --static-mcp none -e ANTHROPIC_API_KEY= \
+  --kit ./claude-code --kit ./python opencode
 sbx exec t1 -- sh -c 'python3 --version'
 sbx rm t1
 ```
