@@ -10,6 +10,9 @@
 #   startup hook merges the MCP gateway entry into the same file.
 # - OpenCode's data dir (sessions, worktrees, auth.json) is a persistent
 #   volume, so worktrees and history survive `sbx env rm` + create.
+# - OpenCode's built-in web search is off (`websearch: false`): its default
+#   provider sends queries keyless to agent.tinyfish.ai, which the policy
+#   blocks anyway. Claude Agent sessions keep Claude's own web search.
 # Skills and the Linear MCP are set up separately (sbx skills / sbx mcp).
 schemaVersion: "3"
 displayName: OpenCode config (alapenna)
@@ -82,6 +85,7 @@ capabilities:
             [ -f "$cfg" ] || echo '{}' > "$cfg"
             jq --arg m '${{ kit.args.model }}' --arg s '${{ kit.args.smallModel }}' --arg i "$INSTR" '
               . + {"$schema": "https://opencode.ai/config.json"}
+              | .websearch = false
               | .instructions = (((.instructions // []) - [$i]) + [$i])
               | if $m == "" then . else . + {model: $m} end
               | if $s == "" then . else . + {small_model: $s} end
