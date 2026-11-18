@@ -40,35 +40,30 @@ Code prefers it over OAuth:
 sbx create … -e ANTHROPIC_API_KEY= …        # env files: env: {ANTHROPIC_API_KEY: ""}
 ```
 
-## One-time host setup: the builder
+## The builder
 
-sbx builds kits by calling the host's `docker buildx` on the **current builder**, which must
-export OCI (so not the plain `docker` driver). There is no Docker engine on the Mac: BuildKit runs
-inside a long-lived sandbox, `kitbuilder`, reached over SSH.
+sbx builds kits that have a Dockerfile in its own builder sandbox, `sbx-kit-builder`, which it
+creates on first use and manages itself. Kits without a Dockerfile (`cc`, `opencode-config`,
+`git-signing`, `git-identity`) are packed by sbx directly. **The Mac needs no Docker CLI,
+buildx or engine.**
 
-```sh
-brew install docker docker-buildx            # CLIs only, no engine
-# Homebrew's buildx is a CLI plugin outside Docker's search path (formula caveat):
-# ~/.docker/config.json needs "cliPluginsExtraDirs": ["$HOMEBREW_PREFIX/lib/docker/cli-plugins"]
-# with $HOMEBREW_PREFIX expanded (/opt/homebrew on Apple silicon). Check: docker buildx version
-sbx setup ssh                                # adds Host *.sbx to ~/.ssh/config
-sbx create --name kitbuilder shell           # mountless; runs its own Docker daemon
-docker buildx create --name sbx-kits-remote --driver docker-container ssh://kitbuilder.sbx --use
-docker buildx inspect --bootstrap sbx-kits-remote
-```
-
-A stopped `kitbuilder` wakes up when buildx connects, so there is nothing to start by hand.
-
-`kitbuilder` downloads through its own network policy. Allow the build-time hosts on that
-sandbox only (re-run after `sbx policy reset`, which drops sandbox-scoped rules):
+Until it's in the shell profile, select the builder per command:
 
 ```sh
-sbx policy allow network --sandbox kitbuilder \
-  deb.debian.org,security.debian.org,downloads.claude.ai,github.com,release-assets.githubusercontent.com,objects.githubusercontent.com,static.rust-lang.org,download.swift.org,www.swift.org
+SBX_KIT_BUILDER=sandbox sbx create …
 ```
 
-If the frontend pull fails with `401 incorrect username or password`, the Mac's stored Docker Hub
-credential is stale: `docker logout` (the frontend `docker/sandbox-kit:3` is public).
+Without it, sbx uses the host's `docker buildx` while one exists (today OrbStack's, which the
+old `kitbuilder` setup relied on).
+
+```sh
+sbx kit builder status        # running or not, cache state
+sbx kit builder rm            # drop the builder and its build cache (recreated on next build)
+```
+
+The builder brings its own build-time network (Debian mirrors and GitHub downloads worked with
+no allow rules from us). Runtime and install-hook hosts still come from each kit's
+`network-policy@1`.
 
 ## Building and testing a kit
 
@@ -93,19 +88,8 @@ sbx rm t1
 
 ### When a build fails
 
-`sbx create` truncates build errors. Build the kit directly for the full log (no sandbox is
-created):
-
-```sh
-docker buildx build --builder sbx-kits-remote -f swift/swift.yaml swift \
-  --output type=cacheonly --progress=plain 2>&1 | tail -40
-```
-
-A step that fails only under `sbx create` is often `kitbuilder` running out of space: its Docker
-volume is 9.8 GB (`ssh kitbuilder.sbx df -h /var/lib/docker`). Free it with
-`docker buildx prune --builder sbx-kits-remote`.
-
-Builds sbx no longer uses are cleaned up after 7 days.
+With the sandbox builder, `sbx create` prints the full BuildKit log inline. If space runs out,
+`sbx kit builder rm` reclaims the cache. Builds sbx no longer uses are cleaned up after 7 days.
 
 ## Writing kits: what we learned
 
