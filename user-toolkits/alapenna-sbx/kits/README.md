@@ -19,7 +19,6 @@ Background and the reasons behind each choice are in [`../README.md`](../README.
 | `rust` | rustc, cargo, rustfmt, clippy (no rustup); requires `cc` | `version` (1.98.1) | crates.io |
 | `swift` | Swift toolchain + its Debian libraries, python3; requires `cc` | `version` (6.4.2), `backtrace` | none |
 | `git-signing` | **Vendored verbatim** from `docker/sandbox-kit-spec` `examples/git-signing` @ `06ac386` (sha256 `0d1fba64…1993`); don't edit, re-copy to update. Signs commits and tags with the agent's first key (bounded to `git` signatures). **Needs an agent**: go through `../bin/sbox` | none | none |
-| `git-identity` | Asks sbx for the user's git name and email (`git-identity@1`, required), so signatures can show Verified on GitHub | none | none |
 
 GitHub over SSH comes from Docker's published kit, used by reference rather than copied (in env
 files, `- sbx/github-ssh:1.1.1` is enough; add the digest to pin):
@@ -44,8 +43,8 @@ kits:
     args: {pythonVersion: "3.12.16"}
 ```
 
-The personal base (agent, `claude-code`, `opencode-config`, `sbx/github-ssh`, `git-signing`,
-`git-identity`, the `ANTHROPIC_API_KEY` blank) is `../sbxenv.personal.yaml`, linked as
+The personal base (agent, `claude-code`, `opencode-config`, `git-signing`, Docker's published
+`sbx/github-ssh` and `sbx/git-identity`, the `ANTHROPIC_API_KEY` blank, static MCP) is `../sbxenv.personal.yaml`, linked as
 `~/.sbxenv.yaml` by `sbox init`, so project files list only their toolchains and own kits.
 Editing a kit here takes effect at the project's next sandbox create.
 
@@ -63,7 +62,7 @@ sbx create … -e ANTHROPIC_API_KEY= …        # env files: env: {ANTHROPIC_API
 
 sbx builds kits that have a Dockerfile in its own builder sandbox, `sbx-kit-builder`, which it
 creates on first use and manages itself. Kits without a Dockerfile (`cc`, `opencode-config`,
-`git-signing`, `git-identity`) are packed by sbx directly. **The Mac needs no Docker CLI,
+`git-signing`) are packed by sbx directly. **The Mac needs no Docker CLI,
 buildx or engine.**
 
 Until it's in the shell profile, select the builder per command:

@@ -23,7 +23,15 @@ kits:
   - ${{ env.args.kits }}/opencode-config
   - docker.io/sbx/github-ssh:1.1.1@sha256:134559cb65efb99c34544be05a9290abc3a800889be0c624f1806d4641c9458b
   - ${{ env.args.kits }}/git-signing
-  - ${{ env.args.kits }}/git-identity
+  # Docker's published kit (DHI), same single git-identity@1 request as our former kits/git-identity.
+  - docker.io/sbx/git-identity:1.0.0@sha256:3f8eff6e6c9129c9a491abecfd828896d167e5572e9abd3521d54ad381685b3a
+
+# Static MCP with no servers by default; each project adds its own under
+# mcp.servers (e.g. linear, xcode), which also makes it static.
+# Until docker/sbx-releases#859 ships, an empty list still gives a dynamic
+# sandbox (agent can attach any host-registered server).
+mcp:
+  servers: []
 
 env:
   # The opencode workload sets a proxy-managed API key that Claude Code would
