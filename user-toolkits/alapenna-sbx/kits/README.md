@@ -30,6 +30,25 @@ runtime `github.com`). Pair it with `git-signing`: the two agent grants merge in
 `git-signing` signs with the **first key the agent lists**, i.e. the first key in the `sbox`
 profile file: list the GitHub key first.
 
+## Using the kits from a project
+
+Env files never hold a path to this directory. They name kits through the `kits` env arg, which
+`../bin/sbox` sets to this directory (`sbx env run --env-arg kits=…`):
+
+```yaml
+args:
+  kits:
+    required: true
+kits:
+  - source: ${{ env.args.kits }}/python
+    args: {pythonVersion: "3.12.16"}
+```
+
+The personal base (agent, `claude-code`, `opencode-config`, `sbx/github-ssh`, `git-signing`,
+`git-identity`, the `ANTHROPIC_API_KEY` blank) is `../sbxenv.personal.yaml`, linked as
+`~/.sbxenv.yaml` by `sbox init`, so project files list only their toolchains and own kits.
+Editing a kit here takes effect at the project's next sandbox create.
+
 Version args are checked against the upstream checksum list (or signature) at build time, so a
 version bump never needs a checksum edit.
 

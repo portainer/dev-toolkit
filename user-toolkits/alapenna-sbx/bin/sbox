@@ -11,10 +11,22 @@
 #   profiles/<profile>   private key paths, one per line (# comments, ~ ok)
 #   sandboxes.conf       "<sandbox> <profile> [<project dir>]" per line
 #
+# Env files: ~/.sbxenv.yaml is a symlink to this toolkit's
+# sbxenv.personal.yaml (the personal base); each project's sbxenv.yaml names
+# its own kits as ${{ env.args.kits }}/<kit>. sbox passes
+# --env-arg kits=<this toolkit>/kits, so no file holds a local path.
+#
 # Commands:
 #   sbox <sandbox> [sbx env run args]  start/reuse the profile agent, then
-#                          `sbx env run` in the project dir, or
-#                          `sbx run --name <sandbox>` when it has none
+#                          `sbx env run --env-arg kits=…` in the project dir,
+#                          or `sbx run --name <sandbox>` when it has none
+#   sbox init [<project dir>] [--profile <p>] [--keys <key>,<key>]
+#                          bind the project's sandbox (name read from its
+#                          sbxenv.yaml) to a profile (default: personal),
+#                          creating the profile from --keys if missing (the
+#                          first key signs git commits/tags) and the
+#                          ~/.sbxenv.yaml symlink if missing
+#   sbox rm-binding <sandbox>          remove a sandbox from sandboxes.conf
 #   sbox exec <sandbox> [sbx exec args]       sbx exec <sandbox> … with the agent
 #   sbox with <profile> <sbx args…>    any sbx command with that profile's agent
 #                          (test sandboxes); refuses a bound sandbox of
@@ -35,6 +47,17 @@ CONFIG_DIR=${SBOX_CONFIG:-$HOME/.config/alapenna-sbx}
 AGENT_DIR=${SBOX_AGENT_DIR:-$HOME/.ssh/agents}
 LIFETIME=${SBOX_KEY_LIFETIME:-8h}
 SBX=${SBOX_SBX:-sbx}
+
+# This toolkit's directory, following symlinks to the script (bash 3.2: no
+# readlink -f on older macOS).
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+TOOLKIT_DIR=$(cd "$(dirname "$self")/.." && pwd -P)
+KITS_DIR=$TOOLKIT_DIR/kits
+PERSONAL_ENV=$TOOLKIT_DIR/sbxenv.personal.yaml
 
 if [ "$(uname -s)" = Darwin ]; then
   # Apple's builds: Homebrew OpenSSH has no Keychain support.
@@ -160,7 +183,7 @@ cmd_sandbox() {
   if [ -n "$dir" ]; then
     dir=$(expand_path "$dir")
     cd "$dir" || die "project dir not found: $dir"
-    run_sbx "$sock" env run "$@"
+    run_sbx "$sock" env run --env-arg "kits=$KITS_DIR" "$@"
   else
     run_sbx "$sock" run --name "$name" "$@"
   fi
@@ -217,7 +240,101 @@ bound_dir() {
   return 1
 }
 
-usage() { sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+# Prints the `name:` of an env file (top-level key, quotes stripped).
+env_name() {
+  awk '/^name:[[:space:]]*/ {
+    sub(/^name:[[:space:]]*/, ""); sub(/[[:space:]]+#.*$/, "")
+    gsub(/^["'"'"']|["'"'"']$/, ""); print; exit
+  }' "$1"
+}
+
+# Writes sandboxes.conf without the given sandbox's line, then appends $2
+# (if any). Comments and other lines are kept.
+rewrite_bindings() {
+  local conf=$CONFIG_DIR/sandboxes.conf tmp name rest
+  mkdir -p "$CONFIG_DIR"
+  touch "$conf"
+  tmp=$(mktemp "$conf.XXXXXX")
+  while IFS= read -r line || [ -n "$line" ]; do
+    read -r name rest <<EOF
+$line
+EOF
+    [ "$name" = "$1" ] && continue
+    printf '%s\n' "$line"
+  done <"$conf" >"$tmp"
+  [ -z "${2:-}" ] || printf '%s\n' "$2" >>"$tmp"
+  mv "$tmp" "$conf"
+}
+
+cmd_init() {
+  local dir=. profile=personal keys="" file name entry pfile key k
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --profile) [ $# -ge 2 ] || die "--profile needs a value"; profile=$2; shift 2 ;;
+      --keys) [ $# -ge 2 ] || die "--keys needs a value"; keys=$2; shift 2 ;;
+      -*) die "unknown option $1 (usage: sbox init [<dir>] [--profile <p>] [--keys <k>,<k>])" ;;
+      *) dir=$1; shift ;;
+    esac
+  done
+  sock_for "$profile" >/dev/null   # validates the profile name
+  dir=$(cd "$(expand_path "$dir")" 2>/dev/null && pwd -P) || die "project dir not found: $dir"
+  case $dir in *[[:space:]]*) die "project dir has whitespace, unsupported by sandboxes.conf: $dir" ;; esac
+  file=$dir/sbxenv.yaml
+  [ -f "$file" ] || die "no $file: write the project's env file first"
+  name=$(env_name "$file")
+  [ -n "$name" ] || die "$file has no top-level name:"
+  case $name in *[!A-Za-z0-9._-]*) die "unexpected sandbox name '$name' in $file" ;; esac
+
+  if entry=$(sandbox_entry "$name"); then
+    [ "${entry%% *}" = "$profile" ] ||
+      die "sandbox '$name' is already bound to profile '${entry%% *}'; sbox rm-binding $name first"
+  fi
+
+  pfile=$CONFIG_DIR/profiles/$profile
+  if [ -f "$pfile" ]; then
+    [ -z "$keys" ] || die "profile '$profile' exists ($pfile); edit it instead of passing --keys"
+  else
+    [ -n "$keys" ] || die "profile '$profile' doesn't exist: pass --keys <key>,<key> (GitHub key first)"
+    mkdir -p "$CONFIG_DIR/profiles"
+    : >"$pfile.tmp"
+    k=$keys
+    while [ -n "$k" ]; do
+      key=${k%%,*}
+      [ "$key" = "$k" ] && k="" || k=${k#*,}
+      [ -n "$key" ] || continue
+      [ -f "$(expand_path "$key")" ] || { rm -f "$pfile.tmp"; die "key not found: $key"; }
+      printf '%s\n' "$key" >>"$pfile.tmp"
+    done
+    mv "$pfile.tmp" "$pfile"
+    note "created profile '$profile' ($pfile); its first key signs git commits and tags"
+  fi
+
+  note "agent '$profile' holds:"
+  SSH_AUTH_SOCK=$(ensure_agent "$profile") "$SSH_ADD" -l >&2 || true
+
+  rewrite_bindings "$name" "$name $profile $dir"
+  note "bound sandbox '$name' to profile '$profile' ($dir)"
+
+  if [ -L "$HOME/.sbxenv.yaml" ] && [ "$(readlink "$HOME/.sbxenv.yaml")" = "$PERSONAL_ENV" ]; then
+    :
+  elif [ -e "$HOME/.sbxenv.yaml" ] || [ -L "$HOME/.sbxenv.yaml" ]; then
+    note "warning: ~/.sbxenv.yaml exists and isn't a link to $PERSONAL_ENV; left as is"
+  else
+    ln -s "$PERSONAL_ENV" "$HOME/.sbxenv.yaml"
+    note "linked ~/.sbxenv.yaml -> $PERSONAL_ENV"
+  fi
+
+  cat >&2 <<EOF
+sbox: next:
+  sbox $name          # create or attach (sbx env run in $dir)
+  secrets the project needs, e.g.: sbx secret set github --sandbox $name
+EOF
+}
+
+usage() {
+  awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
+  exit "${1:-0}"
+}
 
 [ $# -gt 0 ] || usage 1
 case $1 in
@@ -237,6 +354,12 @@ case $1 in
     name=$2; shift 2
     run_sbx "$(ensure_agent "${entry%% *}")" exec "$name" "$@" ;;
   ls) cmd_ls ;;
+  init) shift; cmd_init "$@" ;;
+  rm-binding)
+    [ $# -eq 2 ] || die "usage: sbox rm-binding <sandbox>"
+    sandbox_entry "$2" >/dev/null || die "'$2' is not bound"
+    rewrite_bindings "$2"
+    note "removed binding for '$2' (the sandbox itself is untouched)" ;;
   shell-init) cmd_shell_init ;;
   _bound) sandbox_entry "${2:-}" >/dev/null ;;
   _bound_dir) bound_dir "${2:-}" ;;

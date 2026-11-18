@@ -1,0 +1,31 @@
+# Personal base for every `sbx env` project. ~/.sbxenv.yaml is
+# a symlink to this file (`sbox init` creates it); sbx merges it under each
+# project's sbxenv.yaml. Project settings override scalars; kits append.
+#
+# No paths in here: kits come from the `kits` env arg, which `sbox` sets to
+# this toolkit's kits/ directory (`sbx env run --env-arg kits=…`). Being
+# required, a bare `sbx env run` without sbox fails instead of building a
+# sandbox with the wrong agent or kits.
+#
+# Toolchains (python, bun, rust, swift, cc) and MCP servers belong in each
+# project's own sbxenv.yaml, also as `${{ env.args.kits }}/<kit>`.
+schemaVersion: "1"
+
+args:
+  kits:
+    required: true
+    description: Directory of the shared alapenna-sbx kits (sbox supplies it)
+
+agent: opencode
+
+kits:
+  - ${{ env.args.kits }}/claude-code
+  - ${{ env.args.kits }}/opencode-config
+  - docker.io/sbx/github-ssh:1.1.1@sha256:134559cb65efb99c34544be05a9290abc3a800889be0c624f1806d4641c9458b
+  - ${{ env.args.kits }}/git-signing
+  - ${{ env.args.kits }}/git-identity
+
+env:
+  # The opencode workload sets a proxy-managed API key that Claude Code would
+  # prefer over the claude.ai OAuth of kits/claude-code.
+  ANTHROPIC_API_KEY: ""
