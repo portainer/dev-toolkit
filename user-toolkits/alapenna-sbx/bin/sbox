@@ -7,7 +7,10 @@
 # and socket holding only its keys, and every sbx call for a bound sandbox
 # goes through here with SSH_AUTH_SOCK set to that profile's socket.
 #
-# Config, under ${SBOX_CONFIG:-~/.config/alapenna-sbx}:
+# Everything lives under ~/.sbox: toolkit/ (the stable clone
+# this script runs from), config/ and agents/.
+#
+# Config, under ${SBOX_CONFIG:-~/.sbox/config}:
 #   profiles/<profile>   private key paths, one per line (# comments, ~ ok)
 #   sandboxes.conf       "<sandbox> <profile> [<project dir>]" per line
 #
@@ -37,7 +40,7 @@
 #   sbox shell-init        zsh/bash function refusing bare `sbx` on bound
 #                          sandboxes: eval "$(sbox shell-init)" in ~/.zshrc
 #
-# Env: SBOX_KEY_LIFETIME (default 8h), SBOX_AGENT_DIR (default ~/.ssh/agents),
+# Env: SBOX_KEY_LIFETIME (default 8h), SBOX_AGENT_DIR (default ~/.sbox/agents),
 # SBOX_KITS (kits directory instead of this toolkit's, for test sandboxes:
 # run sbox from the stable clone, point SBOX_KITS at the dev checkout's kits).
 # Keys are added without -c (no confirmation) and with a -t lifetime; on
@@ -46,8 +49,8 @@
 
 set -euo pipefail
 
-CONFIG_DIR=${SBOX_CONFIG:-$HOME/.config/alapenna-sbx}
-AGENT_DIR=${SBOX_AGENT_DIR:-$HOME/.ssh/agents}
+CONFIG_DIR=${SBOX_CONFIG:-$HOME/.sbox/config}
+AGENT_DIR=${SBOX_AGENT_DIR:-$HOME/.sbox/agents}
 LIFETIME=${SBOX_KEY_LIFETIME:-8h}
 SBX=${SBOX_SBX:-sbx}
 
