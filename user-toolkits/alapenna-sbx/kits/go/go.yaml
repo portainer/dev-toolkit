@@ -1,0 +1,57 @@
+# syntax=docker/sandbox-kit:3
+# Go toolchain for the opencode workload (the base ships none, but its PATH
+# already has /usr/local/go/bin and /go/bin).
+# - Official linux tarball at /usr/local/go, checked against the sha256 in
+#   go.dev's download index, so a version bump is an arg change only.
+# - $GOROOT/go.env sets GOPATH=/go (on the workload's PATH) and
+#   GOTOOLCHAIN=local: a go.mod asking for a newer Go fails instead of
+#   downloading a toolchain at runtime. Bump the arg instead.
+# - /go is created agent-owned by an install hook (the overlay is root-owned).
+schemaVersion: "3"
+displayName: Go
+description: The Go toolchain at /usr/local/go, with network access to the Go module proxy.
+
+kind: mixin
+
+args:
+  version:
+    default: "1.27.4"
+    pattern: '^[0-9]+\.[0-9]+(\.[0-9]+)?$'
+    description: Go release (as listed on go.dev/dl, without the "go" prefix)
+    buildArg: GO_VERSION
+
+provides:
+  - "go@${{ kit.args.version }}"
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      runtime:
+        allow:
+          - proxy.golang.org:443
+          - sum.golang.org:443
+          - storage.googleapis.com:443
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - command: |
+            set -e
+            mkdir -p /go
+            chown agent:agent /go
+          user: "0"
+          description: Create the agent-owned GOPATH /go
+
+  - type: com.docker.sandbox/agent-context@1
+    optional: true
+    config: &agent-context
+      content: |
+        Go is installed at /usr/local/go (`go`, `gofmt`), GOPATH is /go
+        (`go install` puts binaries in /go/bin, on PATH). GOTOOLCHAIN=local: if a
+        go.mod needs a newer Go, say so instead of working around it. Modules
+        come from proxy.golang.org; other hosts may be blocked (HTTP 403 from
+        the sandbox proxy): ask the user to allow them.
+
+  - type: com.docker.sandbox/agent-context@2
+    optional: true
+    config: *agent-context

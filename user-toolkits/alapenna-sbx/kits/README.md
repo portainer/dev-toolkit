@@ -16,6 +16,8 @@ Background and the reasons behind each choice are in [`../README.md`](../README.
 | `python` | CPython (python-build-standalone) at `/opt/python`, uv | `pythonVersion` (3.14.10), `pbsRelease`, `uvVersion` | PyPI |
 | `bun` | bun, bunx | `version` (1.4.4) | npm registry |
 | `cc` | gcc, libc6-dev, pkg-config (apt at create) | none | none |
+| `go` | Go at `/usr/local/go`, `GOPATH=/go`, `GOTOOLCHAIN=local` | `version` (1.27.4) | Go module proxy, sumdb |
+| `shellcheck` | ShellCheck (apt at create) | none | none |
 | `rust` | rustc, cargo, rustfmt, clippy (no rustup); requires `cc` | `version` (1.98.1) | crates.io |
 | `swift` | Swift toolchain + its Debian libraries, python3; requires `cc` | `version` (6.4.2), `backtrace` | none |
 | `git-signing` | **Vendored verbatim** from `docker/sandbox-kit-spec` `examples/git-signing` @ `06ac386` (sha256 `0d1fba64…1993`); don't edit, re-copy to update. Signs commits and tags with the agent's first key (bounded to `git` signatures). **Needs an agent**: go through `../bin/sbox` | none | none |

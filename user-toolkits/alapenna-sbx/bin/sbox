@@ -37,7 +37,9 @@
 #   sbox shell-init        zsh/bash function refusing bare `sbx` on bound
 #                          sandboxes: eval "$(sbox shell-init)" in ~/.zshrc
 #
-# Env: SBOX_KEY_LIFETIME (default 8h), SBOX_AGENT_DIR (default ~/.ssh/agents).
+# Env: SBOX_KEY_LIFETIME (default 8h), SBOX_AGENT_DIR (default ~/.ssh/agents),
+# SBOX_KITS (kits directory instead of this toolkit's, for test sandboxes:
+# run sbox from the stable clone, point SBOX_KITS at the dev checkout's kits).
 # Keys are added without -c (no confirmation) and with a -t lifetime; on
 # macOS their passphrases come from the Keychain (--apple-use-keychain).
 # Runs under macOS's /bin/bash 3.2.
@@ -58,6 +60,12 @@ while [ -L "$self" ]; do
 done
 TOOLKIT_DIR=$(cd "$(dirname "$self")/.." && pwd -P)
 KITS_DIR=$TOOLKIT_DIR/kits
+# SBOX_KITS: kits from another checkout (the dev one) for test sandboxes, while
+# sbox itself and everyday sandboxes stay on the stable clone.
+if [ -n "${SBOX_KITS:-}" ]; then
+  [ -d "$SBOX_KITS" ] || { printf 'sbox: SBOX_KITS is not a directory: %s\n' "$SBOX_KITS" >&2; exit 1; }
+  KITS_DIR=$(cd "$SBOX_KITS" && pwd -P)
+fi
 PERSONAL_ENV=$TOOLKIT_DIR/sbxenv.personal.yaml
 
 if [ "$(uname -s)" = Darwin ]; then
@@ -184,6 +192,7 @@ cmd_sandbox() {
   if [ -n "$dir" ]; then
     dir=$(expand_path "$dir")
     cd "$dir" || die "project dir not found: $dir"
+    [ "$KITS_DIR" = "$TOOLKIT_DIR/kits" ] || note "kits from SBOX_KITS: $KITS_DIR"
     run_sbx "$sock" env run --env-arg "kits=$KITS_DIR" "$@"
   else
     run_sbx "$sock" run --name "$name" "$@"

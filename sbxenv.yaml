@@ -1,0 +1,22 @@
+# Sandbox for developing this repo's alapenna-sbx toolkit (user-toolkits/alapenna-sbx):
+# direct mount, since the Mac's sbx builds kits from this checkout.
+# Kept at the workspace root, where sbx mounts it read-only.
+#
+# Merged on top of ~/.sbxenv.yaml (the personal base: agent, Claude/OpenCode,
+# GitHub SSH, signing, no MCP). Run through `sbox dev-toolkit` from the
+# **stable clone**, so `kits` points at reviewed kits, never at this
+# checkout's in-progress ones; test sandboxes use this checkout's kits via
+# SBOX_KITS.
+schemaVersion: "1"
+name: dev-toolkit
+
+args:
+  kits:
+    required: true
+    description: Directory of the shared alapenna-sbx kits (sbox supplies it)
+
+workspace: .
+
+kits:
+  - ${{ env.args.kits }}/go
+  - ${{ env.args.kits }}/shellcheck
