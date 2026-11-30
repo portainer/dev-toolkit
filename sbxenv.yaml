@@ -2,7 +2,7 @@
 # direct mount, since the Mac's sbx builds kits from this checkout.
 # Kept at the workspace root, where sbx mounts it read-only.
 #
-# Merged on top of ~/.sbxenv.yaml (the personal base: agent, Claude/OpenCode,
+# Merged on top of the personal base that sbox passes first (agent, Claude/OpenCode,
 # GitHub SSH, signing, no MCP). Run through `sbox dev-toolkit` from the
 # **stable clone**, so `kits` points at reviewed kits, never at this
 # checkout's in-progress ones; test sandboxes use this checkout's kits via

@@ -46,8 +46,10 @@ kits:
 ```
 
 The personal base (agent, `claude-code`, `opencode-config`, `git-signing`, Docker's published
-`sbx/github-ssh` and `sbx/git-identity`, the `ANTHROPIC_API_KEY` blank, static MCP) is `../sbxenv.personal.yaml`, linked as
-`~/.sbxenv.yaml` by `sbox init`, so project files list only their toolchains and own kits.
+`sbx/github-ssh` and `sbx/git-identity`, the `ANTHROPIC_API_KEY` blank, static MCP) is `../sbxenv.personal.yaml`, which `sbox` passes before the
+project's file (`sbx env run <personal base> <project file>`), so project files list only their
+toolchains and own kits. Use `sbox env <sandbox> plan|create|rm` for the other `sbx env` commands,
+which need the same files.
 Editing a kit here takes effect at the project's next sandbox create.
 
 Version args are checked against the upstream checksum list (or signature) at build time, so a

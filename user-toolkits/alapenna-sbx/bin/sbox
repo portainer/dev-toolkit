@@ -14,21 +14,28 @@
 #   profiles/<profile>   private key paths, one per line (# comments, ~ ok)
 #   sandboxes.conf       "<sandbox> <profile> [<project dir>]" per line
 #
-# Env files: ~/.sbxenv.yaml is a symlink to this toolkit's
-# sbxenv.personal.yaml (the personal base); each project's sbxenv.yaml names
-# its own kits as ${{ env.args.kits }}/<kit>. sbox passes
-# --env-arg kits=<this toolkit>/kits, so no file holds a local path.
+# Env files: sbox passes two files to every `sbx env` command, this
+# toolkit's sbxenv.personal.yaml (the personal base) then the project's
+# sbxenv.yaml, so sbx skips ~/.sbxenv.yaml (not used: everything stays under
+# ~/.sbox). Each project's sbxenv.yaml names its kits as
+# ${{ env.args.kits }}/<kit>; sbox passes --env-arg kits=<this toolkit>/kits,
+# so no file holds a local path. With several files, sbx takes the project
+# directory from the first one (the toolkit): project files resolve paths from
+# themselves (`workspace: .`, `workdir: ${{ env.fileDir }}`), not projectDir.
 #
 # Commands:
 #   sbox <sandbox> [sbx env run args]  start/reuse the profile agent, then
-#                          `sbx env run --env-arg kits=…` in the project dir,
-#                          or `sbx run --name <sandbox>` when it has none
+#                          `sbx env run <personal base> <project file>
+#                          --env-arg kits=…`, or `sbx run --name <sandbox>`
+#                          when the binding has no project dir
+#   sbox env <sandbox> <plan|create|rm> [args]
+#                          the same files and kits arg for another `sbx env`
+#                          subcommand (sbx needs the same paths every time)
 #   sbox init [<project dir>] [--profile <p>] [--keys <key>,<key>]
 #                          bind the project's sandbox (name read from its
 #                          sbxenv.yaml) to a profile (default: personal),
 #                          creating the profile from --keys if missing (the
-#                          first key signs git commits/tags) and the
-#                          ~/.sbxenv.yaml symlink if missing
+#                          first key signs git commits/tags)
 #   sbox rm-binding <sandbox>          remove a sandbox from sandboxes.conf
 #   sbox exec [flags] <sandbox> [cmd…]  sbx exec … with the sandbox's agent;
 #                          flags such as -it go before the name
@@ -185,20 +192,32 @@ run_sbx() {
   SSH_AUTH_SOCK=$sock SBOX_ACTIVE=1 exec "$SBX" "$@"
 }
 
-cmd_sandbox() {
-  local name=$1 entry profile dir sock
-  shift
+# sbx env <subcommand> for a bound sandbox: personal base + project file,
+# kits arg, the profile's agent, run from the project dir.
+cmd_env() {
+  local name=$1 sub=$2 entry profile dir sock
+  shift 2
   entry=$(sandbox_entry "$name") || die "'$name' is not in $CONFIG_DIR/sandboxes.conf"
   profile=${entry%% *}
   dir=${entry#* }
+  [ -n "$dir" ] || die "'$name' has no project dir in sandboxes.conf"
+  dir=$(expand_path "$dir")
+  [ -f "$dir/sbxenv.yaml" ] || die "no $dir/sbxenv.yaml"
+  [ -f "$PERSONAL_ENV" ] || die "no personal base $PERSONAL_ENV"
   sock=$(ensure_agent "$profile")
-  if [ -n "$dir" ]; then
-    dir=$(expand_path "$dir")
-    cd "$dir" || die "project dir not found: $dir"
-    [ "$KITS_DIR" = "$TOOLKIT_DIR/kits" ] || note "kits from SBOX_KITS: $KITS_DIR"
-    run_sbx "$sock" env run --env-arg "kits=$KITS_DIR" "$@"
+  cd "$dir" || die "project dir not found: $dir"
+  [ "$KITS_DIR" = "$TOOLKIT_DIR/kits" ] || note "kits from SBOX_KITS: $KITS_DIR"
+  run_sbx "$sock" env "$sub" "$PERSONAL_ENV" "$dir/sbxenv.yaml" --env-arg "kits=$KITS_DIR" "$@"
+}
+
+cmd_sandbox() {
+  local name=$1 entry
+  shift
+  entry=$(sandbox_entry "$name") || die "'$name' is not in $CONFIG_DIR/sandboxes.conf"
+  if [ -n "${entry#* }" ]; then
+    cmd_env "$name" run "$@"
   else
-    run_sbx "$sock" run --name "$name" "$@"
+    run_sbx "$(ensure_agent "${entry%% *}")" run --name "$name" "$@"
   fi
 }
 
@@ -233,7 +252,7 @@ sbx() {
         fi
       done
       if [ "\$1" = env ] && "$self" _bound_dir "\$PWD"; then
-        echo "sbx: this directory's sandbox is managed by sbox; use: sbox <sandbox> (or: command sbx …)" >&2
+        echo "sbx: this directory's sandbox is managed by sbox; use: sbox <sandbox> | sbox env <sandbox> plan|create|rm (or: command sbx …)" >&2
         return 1
       fi ;;
   esac
@@ -329,13 +348,8 @@ cmd_init() {
   rewrite_bindings "$name" "$name $profile $dir"
   note "bound sandbox '$name' to profile '$profile' ($dir)"
 
-  if [ -L "$HOME/.sbxenv.yaml" ] && [ "$(readlink "$HOME/.sbxenv.yaml")" = "$PERSONAL_ENV" ]; then
-    :
-  elif [ -e "$HOME/.sbxenv.yaml" ] || [ -L "$HOME/.sbxenv.yaml" ]; then
-    note "warning: ~/.sbxenv.yaml exists and isn't a link to $PERSONAL_ENV; left as is"
-  else
-    ln -s "$PERSONAL_ENV" "$HOME/.sbxenv.yaml"
-    note "linked ~/.sbxenv.yaml -> $PERSONAL_ENV"
+  if [ -e "$HOME/.sbxenv.yaml" ] || [ -L "$HOME/.sbxenv.yaml" ]; then
+    note "note: sbox passes the personal base itself and ignores ~/.sbxenv.yaml, but a bare \`sbx env\` still merges it; remove it unless you want that: rm ~/.sbxenv.yaml"
   fi
 
   cat >&2 <<EOF
@@ -374,6 +388,14 @@ case $1 in
     done
     [ -n "$name" ] || die "usage: sbox exec [sbx exec flags] <bound sandbox> [command…]"
     run_sbx "$(ensure_agent "${entry%% *}")" exec "$@" ;;
+  env)
+    [ $# -ge 3 ] || die "usage: sbox env <sandbox> <plan|create|rm> [args]"
+    case $3 in
+      plan|create|rm) ;;
+      *) die "sbox env: '$3' not supported (plan, create, rm; use 'sbox <sandbox>' to run)" ;;
+    esac
+    name=$2 sub=$3; shift 3
+    cmd_env "$name" "$sub" "$@" ;;
   ls) cmd_ls ;;
   init) shift; cmd_init "$@" ;;
   rm-binding)

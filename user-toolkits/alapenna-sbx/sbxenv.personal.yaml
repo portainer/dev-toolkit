@@ -1,6 +1,6 @@
-# Personal base for every `sbx env` project. ~/.sbxenv.yaml is
-# a symlink to this file (`sbox init` creates it); sbx merges it under each
-# project's sbxenv.yaml. Project settings override scalars; kits append.
+# Personal base for every `sbx env` project. `sbox` passes it
+# as the first file of every `sbx env` command, before the project's
+# sbxenv.yaml (no ~/.sbxenv.yaml). Project settings override scalars; kits append.
 #
 # No paths in here: kits come from the `kits` env arg, which `sbox` sets to
 # this toolkit's kits/ directory (`sbx env run --env-arg kits=…`). Being
