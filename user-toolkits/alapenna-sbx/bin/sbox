@@ -91,6 +91,7 @@ die() { printf 'sbox: %s\n' "$*" >&2; exit 1; }
 note() { printf 'sbox: %s\n' "$*" >&2; }
 
 expand_path() {
+  # shellcheck disable=SC2088 # "~/" is matched as a literal from config, not expanded
   case $1 in
     "~") printf '%s\n' "$HOME" ;;
     "~/"*) printf '%s/%s\n' "$HOME" "${1#\~/}" ;;
