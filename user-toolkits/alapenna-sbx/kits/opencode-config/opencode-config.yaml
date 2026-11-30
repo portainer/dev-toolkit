@@ -1,11 +1,12 @@
 # syntax=docker/sandbox-kit:3
 # Personal OpenCode setup on top of the opencode workload (declaration-only).
-# - Global instructions (from alapenna-container/conf/CLAUDE.md) in a file
-#   this kit owns, loaded explicitly by both agents: OpenCode through
-#   `instructions` in opencode.json, Claude through an `@` import line in
-#   ~/.claude/CLAUDE.md. Not agent-context: sbx puts a tool mixin's body in a
-#   side file (kits-agent-context/<kit>.md) that the agent reads on demand
-#   only, which is too weak for a rule that must always apply.
+# - Global instructions (from alapenna-container/conf/CLAUDE.md) as an
+#   agent-context@2 body with `delivery: inline`: sbx puts it directly in every
+#   agent profile (OpenCode's AGENTS.md and Claude's CLAUDE.md), not in the
+#   on-demand kits-agent-context/<kit>.md side file, so the rule always
+#   applies (verified on sbx v0.55.0). Required, so a
+#   runtime without @2 refuses the sandbox rather than dropping the rule.
+#   Replaces the /etc/alapenna/INSTRUCTIONS.md hook + imports of kit 1.0.0.
 # - opencode.json is deep-merged with jq, never overwritten: the workload's
 #   startup hook merges the MCP gateway entry into the same file.
 # - OpenCode's data dir (sessions, worktrees, auth.json) is a persistent
@@ -21,7 +22,7 @@ description: >-
   opencode workload.
 
 kind: mixin
-version: "1.0.0"
+version: "1.1.0"
 provides: ["opencode-config"]
 
 args:
@@ -49,59 +50,39 @@ capabilities:
           user: "0"
           description: Ensure OpenCode's config and data dirs are agent-owned
 
-        # The instructions file, owned by root and readable by the agent.
-        # Written by a hook rather than `lifecycle.files`, which failed to
-        # create /etc/alapenna (2026-11-16).
-        - command: |
-            set -e
-            mkdir -p /etc/alapenna
-            cat > /etc/alapenna/INSTRUCTIONS.md <<'EOF'
-            # Global instructions
-
-            ## Ask before implementing — ALWAYS
-
-            Do NOT implement, edit, write, or run anything that changes state until
-            I have explicitly told you to proceed.
-
-            This applies in every project, every session. It includes:
-            editing/creating/deleting files, running build/install/deploy/git-write
-            commands, and any other state-changing action.
-
-            - Discussing an approach, agreeing it's "probably better", or deciding
-              on a direction is NOT a go-ahead to implement it.
-            - Answer questions, propose plans, and lay out trade-offs freely — but
-              stop at the point of action and wait for an explicit "go" / "do it" /
-              "implement it".
-            - When unsure whether I've given the go-ahead, assume I haven't and ask.
-            EOF
-            chmod 0644 /etc/alapenna/INSTRUCTIONS.md
-          user: "0"
-          description: Write the global instructions file
-
         - command: |
             set -e
             cfg=/home/agent/.config/opencode/opencode.json
-            INSTR=/etc/alapenna/INSTRUCTIONS.md
             [ -f "$cfg" ] || echo '{}' > "$cfg"
-            jq --arg m '${{ kit.args.model }}' --arg s '${{ kit.args.smallModel }}' --arg i "$INSTR" '
+            jq --arg m '${{ kit.args.model }}' --arg s '${{ kit.args.smallModel }}' '
               . + {"$schema": "https://opencode.ai/config.json"}
               | .websearch = false
-              | .instructions = (((.instructions // []) - [$i]) + [$i])
               | if $m == "" then . else . + {model: $m} end
               | if $s == "" then . else . + {small_model: $s} end
             ' "$cfg" > "$cfg.tmp"
             mv "$cfg.tmp" "$cfg"
           user: agent
-          description: Merge default model and instructions into opencode.json
-      startup:
-        # sbx (re)writes CLAUDE.md's managed section and keeps what is outside
-        # it, so the import line is (re)added idempotently on every boot.
-        - command: |
-            set -e
-            f=/home/agent/.claude/CLAUDE.md
-            line='@/etc/alapenna/INSTRUCTIONS.md'
-            mkdir -p /home/agent/.claude
-            touch "$f"
-            grep -qxF "$line" "$f" || printf '\n%s\n' "$line" >> "$f"
-          user: agent
-          description: Import the global instructions into Claude's CLAUDE.md
+          description: Merge default model and web search off into opencode.json
+
+  # Global instructions, inline in every agent profile (see header).
+  - type: com.docker.sandbox/agent-context@2
+    config:
+      delivery: inline
+      content: |
+        # Global instructions
+
+        ## Ask before implementing — ALWAYS
+
+        Do NOT implement, edit, write, or run anything that changes state until
+        I have explicitly told you to proceed.
+
+        This applies in every project, every session. It includes:
+        editing/creating/deleting files, running build/install/deploy/git-write
+        commands, and any other state-changing action.
+
+        - Discussing an approach, agreeing it's "probably better", or deciding
+          on a direction is NOT a go-ahead to implement it.
+        - Answer questions, propose plans, and lay out trade-offs freely — but
+          stop at the point of action and wait for an explicit "go" / "do it" /
+          "implement it".
+        - When unsure whether I've given the go-ahead, assume I haven't and ask.

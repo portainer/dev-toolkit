@@ -27,7 +27,8 @@
 #                          first key signs git commits/tags) and the
 #                          ~/.sbxenv.yaml symlink if missing
 #   sbox rm-binding <sandbox>          remove a sandbox from sandboxes.conf
-#   sbox exec <sandbox> [sbx exec args]       sbx exec <sandbox> … with the agent
+#   sbox exec [flags] <sandbox> [cmd…]  sbx exec … with the sandbox's agent;
+#                          flags such as -it go before the name
 #   sbox with <profile> <sbx args…>    any sbx command with that profile's agent
 #                          (test sandboxes); refuses a bound sandbox of
 #                          another profile
@@ -267,7 +268,7 @@ EOF
 }
 
 cmd_init() {
-  local dir=. profile=personal keys="" file name entry pfile key k
+  local dir=. profile=personal keys="" file name entry pfile key k sock
   while [ $# -gt 0 ]; do
     case $1 in
       --profile) [ $# -ge 2 ] || die "--profile needs a value"; profile=$2; shift 2 ;;
@@ -309,8 +310,9 @@ cmd_init() {
     note "created profile '$profile' ($pfile); its first key signs git commits and tags"
   fi
 
+  sock=$(ensure_agent "$profile")
   note "agent '$profile' holds:"
-  SSH_AUTH_SOCK=$(ensure_agent "$profile") "$SSH_ADD" -l >&2 || true
+  SSH_AUTH_SOCK=$sock "$SSH_ADD" -l >&2 || true
 
   rewrite_bindings "$name" "$name $profile $dir"
   note "bound sandbox '$name' to profile '$profile' ($dir)"
@@ -349,10 +351,17 @@ case $1 in
     check_args_profile "$profile" "$@"
     run_sbx "$(ensure_agent "$profile")" "$@" ;;
   exec)
-    [ $# -ge 2 ] || die "usage: sbox exec <sandbox> [sbx exec args]"
-    entry=$(sandbox_entry "$2") || die "'$2' is not in $CONFIG_DIR/sandboxes.conf"
-    name=$2; shift 2
-    run_sbx "$(ensure_agent "${entry%% *}")" exec "$name" "$@" ;;
+    # sbx exec flags go before the sandbox name (`sbox exec -it <sandbox> cmd`):
+    # the first bound sandbox name among the args is the target, so flag
+    # values need no parsing here.
+    shift
+    entry="" name=""
+    for arg in "$@"; do
+      [ "$arg" = "--" ] && break
+      if entry=$(sandbox_entry "$arg"); then name=$arg; break; fi
+    done
+    [ -n "$name" ] || die "usage: sbox exec [sbx exec flags] <bound sandbox> [command…]"
+    run_sbx "$(ensure_agent "${entry%% *}")" exec "$@" ;;
   ls) cmd_ls ;;
   init) shift; cmd_init "$@" ;;
   rm-binding)

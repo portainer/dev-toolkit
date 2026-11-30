@@ -12,7 +12,7 @@ Background and the reasons behind each choice are in [`../README.md`](../README.
 | Kit | What it adds | Args (default) | Runtime hosts |
 |---|---|---|---|
 | `claude-code` | Claude Code binary, claude.ai OAuth (tokens stay on the host), settings, session volumes | `version` (2.1.314), `model`, `reasoningEffort` | Anthropic API, platform, downloads |
-| `opencode-config` | OpenCode default model, global instructions for OpenCode and Claude, persistent OpenCode data | `model` (`claude-agent/opus`), `smallModel` (`claude-agent/haiku`) | none |
+| `opencode-config` | OpenCode default model, global instructions inline in OpenCode's and Claude's profiles (needs sbx ≥ 0.55), persistent OpenCode data | `model` (`claude-agent/opus`), `smallModel` (`claude-agent/haiku`) | none |
 | `python` | CPython (python-build-standalone) at `/opt/python`, uv | `pythonVersion` (3.14.10), `pbsRelease`, `uvVersion` | PyPI |
 | `bun` | bun, bunx | `version` (1.4.4) | npm registry |
 | `cc` | gcc, libc6-dev, pkg-config (apt at create) | none | none |
@@ -124,10 +124,12 @@ With the sandbox builder, `sbx create` prints the full BuildKit log inline. If s
 - **Hooks see only the env they declare**: use absolute paths (`/home/agent/...`), not `$HOME`.
 - **Don't overwrite shared config files**: the workload merges the MCP gateway into
   `~/.config/opencode/opencode.json` at every start, so kits merge with `jq` too.
-- **A tool kit's `agent-context` body is not merged into `AGENTS.md`/`CLAUDE.md`**: sbx writes
-  it to `kits-agent-context/<kit>.md` beside them, for the agent to read on demand. Fine for tool
-  notes; rules that must always apply go in a file the agent loads explicitly (see
-  `opencode-config`).
+- **A tool kit's `agent-context` body is not merged into `AGENTS.md`/`CLAUDE.md` by default**:
+  sbx writes it to `kits-agent-context/<kit>.md` beside them, for the agent to read on demand
+  (progressive delivery). Fine for tool notes. Rules that must always apply use a single
+  required `agent-context@2` with `delivery: inline` (sbx ≥ 0.55), which puts the body directly
+  in every profile (see `opencode-config`). Tool kits keep the optional `@1` + `@2` pair; the two
+  compose with an inline `@2` (checked 2026-11-30).
 - **`lifecycle` `files`** failed to create a file under a new `/etc` directory; write files from a
   root install hook instead.
 - **Arg references** (`${{ kit.args.x }}`) are safe in `provides`, hook commands, `env:` and
