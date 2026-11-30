@@ -14,6 +14,11 @@
 # - OpenCode's built-in web search is off (`websearch: false`): its default
 #   provider sends queries keyless to agent.tinyfish.ai, which the policy
 #   blocks anyway. Claude Agent sessions keep Claude's own web search.
+# - TUI defaults (theme `orng`, sidebar hidden) are merged into cli.json,
+#   OpenCode v2's terminal settings file, under any values already there, so
+#   changes made in the TUI win. Not OPENCODE_CLI_CONFIG_CONTENT: it would
+#   override cli.json and undo those changes. ~/.config/opencode is not on
+#   the volume, so a recreate starts again from these defaults.
 # Skills and the Linear MCP are set up separately (sbx skills / sbx mcp).
 schemaVersion: "3"
 displayName: OpenCode config (alapenna)
@@ -22,7 +27,7 @@ description: >-
   opencode workload.
 
 kind: mixin
-version: "1.1.0"
+version: "1.2.0"
 provides: ["opencode-config"]
 
 args:
@@ -63,6 +68,20 @@ capabilities:
             mv "$cfg.tmp" "$cfg"
           user: agent
           description: Merge default model and web search off into opencode.json
+
+        - command: |
+            set -e
+            umask 077
+            cfg=/home/agent/.config/opencode/cli.json
+            [ -f "$cfg" ] || echo '{}' > "$cfg"
+            jq '{
+              "$schema": "https://opencode.ai/v2/cli.json",
+              theme: {name: "orng", mode: "system"},
+              session: {sidebar: "hide"}
+            } * .' "$cfg" > "$cfg.tmp"
+            mv "$cfg.tmp" "$cfg"
+          user: agent
+          description: Merge TUI defaults (theme, sidebar) under existing cli.json settings
 
   # Global instructions, inline in every agent profile (see header).
   - type: com.docker.sandbox/agent-context@2

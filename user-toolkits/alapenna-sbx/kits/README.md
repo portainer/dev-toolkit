@@ -12,7 +12,7 @@ Background and the reasons behind each choice are in [`../README.md`](../README.
 | Kit | What it adds | Args (default) | Runtime hosts |
 |---|---|---|---|
 | `claude-code` | Claude Code binary, claude.ai OAuth (tokens stay on the host), settings, session volumes | `version` (2.1.314), `model`, `reasoningEffort` | Anthropic API, platform, downloads |
-| `opencode-config` | OpenCode default model, global instructions inline in OpenCode's and Claude's profiles (needs sbx ≥ 0.55), persistent OpenCode data | `model` (`claude-agent/opus`), `smallModel` (`claude-agent/haiku`) | none |
+| `opencode-config` | OpenCode default model, global instructions inline in OpenCode's and Claude's profiles (needs sbx ≥ 0.55), TUI defaults in `cli.json` (theme `orng`, sidebar hidden; TUI changes win), persistent OpenCode data | `model` (`claude-agent/opus`), `smallModel` (`claude-agent/haiku`) | none |
 | `python` | CPython (python-build-standalone) at `/opt/python`, uv | `pythonVersion` (3.14.10), `pbsRelease`, `uvVersion` | PyPI |
 | `bun` | bun, bunx | `version` (1.4.4) | npm registry |
 | `cc` | gcc, libc6-dev, pkg-config (apt at create) | none | none |
