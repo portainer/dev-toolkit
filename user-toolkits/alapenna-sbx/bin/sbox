@@ -221,7 +221,7 @@ cmd_env() {
   run_sbx "$ENV_SOCK" env "$sub" "${ENV_ARGS[@]}" "$@"
 }
 
-# TEMPORARY, until sbx fixes it (upstream issue: TBD).
+# TEMPORARY, until sbx fixes it (upstream issue: docker/sbx-releases#932).
 # sbx v0.55's `sbx env run` fails to attach to an
 # existing sandbox: it resolves kits standalone and rejects ours ("kit …
 # declares capability groups, competing agent-context versions, or environment
