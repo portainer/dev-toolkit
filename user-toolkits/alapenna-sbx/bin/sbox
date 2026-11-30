@@ -27,7 +27,9 @@
 #   sbox <sandbox> [sbx env run args]  start/reuse the profile agent, then
 #                          `sbx env run <personal base> <project file>
 #                          --env-arg kits=…`, or `sbx run --name <sandbox>`
-#                          when the binding has no project dir
+#                          when the binding has no project dir. Temporary
+#                          (sbx v0.55 bug): with no args and no env changes
+#                          in `sbx env plan`, attaches with `sbx run --name`
 #   sbox env <sandbox> <plan|create|rm> [args]
 #                          the same files and kits arg for another `sbx env`
 #                          subcommand (sbx needs the same paths every time)
@@ -49,7 +51,8 @@
 #
 # Env: SBOX_KEY_LIFETIME (default 8h), SBOX_AGENT_DIR (default ~/.sbox/agents),
 # SBOX_KITS (kits directory instead of this toolkit's, for test sandboxes:
-# run sbox from the stable clone, point SBOX_KITS at the dev checkout's kits).
+# run sbox from the stable clone, point SBOX_KITS at the dev checkout's kits),
+# SBOX_NO_ATTACH_FALLBACK=1 (always `sbx env run`, to check the sbx fix).
 # Keys are added without -c (no confirmation) and with a -t lifetime; on
 # macOS their passphrases come from the Keychain (--apple-use-keychain).
 # Runs under macOS's /bin/bash 3.2.
@@ -193,22 +196,66 @@ run_sbx() {
   SSH_AUTH_SOCK=$sock SBOX_ACTIVE=1 exec "$SBX" "$@"
 }
 
-# sbx env <subcommand> for a bound sandbox: personal base + project file,
-# kits arg, the profile's agent, run from the project dir.
-cmd_env() {
-  local name=$1 sub=$2 entry profile dir sock
-  shift 2
+# For `sbx env` on a bound sandbox: starts the profile's agent and cd's to the
+# project dir. Sets ENV_PROFILE, ENV_SOCK and ENV_ARGS (personal base +
+# project file + kits arg).
+env_prepare() {
+  local name=$1 entry dir
   entry=$(sandbox_entry "$name") || die "'$name' is not in $CONFIG_DIR/sandboxes.conf"
-  profile=${entry%% *}
+  ENV_PROFILE=${entry%% *}
   dir=${entry#* }
   [ -n "$dir" ] || die "'$name' has no project dir in sandboxes.conf"
   dir=$(expand_path "$dir")
   [ -f "$dir/sbxenv.yaml" ] || die "no $dir/sbxenv.yaml"
   [ -f "$PERSONAL_ENV" ] || die "no personal base $PERSONAL_ENV"
-  sock=$(ensure_agent "$profile")
+  ENV_SOCK=$(ensure_agent "$ENV_PROFILE")
   cd "$dir" || die "project dir not found: $dir"
   [ "$KITS_DIR" = "$TOOLKIT_DIR/kits" ] || note "kits from SBOX_KITS: $KITS_DIR"
-  run_sbx "$sock" env "$sub" "$PERSONAL_ENV" "$dir/sbxenv.yaml" --env-arg "kits=$KITS_DIR" "$@"
+  ENV_ARGS=("$PERSONAL_ENV" "$dir/sbxenv.yaml" --env-arg "kits=$KITS_DIR")
+}
+
+cmd_env() {
+  local name=$1 sub=$2
+  shift 2
+  env_prepare "$name"
+  run_sbx "$ENV_SOCK" env "$sub" "${ENV_ARGS[@]}" "$@"
+}
+
+# TEMPORARY, until sbx fixes it (upstream issue: TBD).
+# sbx v0.55's `sbx env run` fails to attach to an
+# existing sandbox: it resolves kits standalone and rejects ours ("kit …
+# declares capability groups, competing agent-context versions, or environment
+# references, which resolve only when it is composed with its workload").
+# Creating works, and so does `sbx env plan`. So: when the plan shows no
+# changes, attach with `sbx run --name` (execs, never returns); otherwise
+# return so the caller runs `sbx env run`, with a hint when an existing
+# sandbox has pending changes.
+#
+# Brittle: this parses sbx's human output ("<n> to add · <n> to change · <n>
+# to destroy", "already approved"), which may change in any release. It fails
+# safe: anything it can't read falls back to `sbx env run`. Bypass (to check
+# whether sbx is fixed): SBOX_NO_ATTACH_FALLBACK=1.
+attach_fallback() {
+  local name=$1 out rc esc counts
+  [ "${SBOX_NO_ATTACH_FALLBACK:-}" != 1 ] || return 0
+  out=$(SSH_AUTH_SOCK=$ENV_SOCK SBOX_ACTIVE=1 "$SBX" env plan "${ENV_ARGS[@]}" </dev/null 2>&1) && rc=0 || rc=$?
+  esc=$(printf '\033')
+  out=$(printf '%s\n' "$out" | LC_ALL=C sed "s/$esc\[[0-9;]*[A-Za-z]//g")
+  counts=$(printf '%s\n' "$out" | LC_ALL=C sed -E -n \
+    's/^([^0-9]*|.*[^0-9])([0-9]+) to add[^0-9]*([0-9]+) to change[^0-9]*([0-9]+) to destroy.*/\2 \3 \4/p' |
+    sed -n 1p)
+  case $counts in
+    "0 0 0")
+      case $rc:$out in
+        0:*"already approved"*)
+          note "no env changes: attaching with 'sbx run --name $name' (temporary workaround for the sbx v0.55 env run bug; bypass: SBOX_NO_ATTACH_FALLBACK=1)"
+          run_sbx "$ENV_SOCK" run --name "$name" ;;
+      esac
+      note "attach fallback: plan shows no changes but exited $rc or isn't 'already approved'; using sbx env run" ;;
+    "") note "attach fallback: couldn't read sbx env plan's summary; using sbx env run" ;;
+    *" 0 0") ;;  # additions only: a new sandbox (or one removed by hand)
+    *) note "'$name' has pending env changes ($counts: add change destroy). If sbx env run fails with the kit composition error (sbx v0.55 bug), recreate: sbox env $name rm, then sbox $name; or attach without the changes: sbox with $ENV_PROFILE run --name $name" ;;
+  esac
 }
 
 cmd_sandbox() {
@@ -216,7 +263,10 @@ cmd_sandbox() {
   shift
   entry=$(sandbox_entry "$name") || die "'$name' is not in $CONFIG_DIR/sandboxes.conf"
   if [ -n "${entry#* }" ]; then
-    cmd_env "$name" run "$@"
+    env_prepare "$name"
+    # Extra args are for `sbx env run`, not `sbx run`: no fallback then.
+    [ $# -gt 0 ] || attach_fallback "$name"
+    run_sbx "$ENV_SOCK" env run "${ENV_ARGS[@]}" "$@"
   else
     run_sbx "$(ensure_agent "${entry%% *}")" run --name "$name" "$@"
   fi
