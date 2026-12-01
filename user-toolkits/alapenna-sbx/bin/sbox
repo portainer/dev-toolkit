@@ -486,6 +486,10 @@ EOF
   mountless: clone into $WORK_DIR (where the agent starts), e.g.:
     sbox env $name create
     sbox exec $name git clone --recurse-submodules <repo> $WORK_DIR </dev/null
+  git-ignored files the project needs: create their directory first (a fresh
+  clone lacks it), then copy without macOS ._ files, e.g.:
+    sbox exec $name mkdir -p -m 700 $WORK_DIR/<dir> </dev/null
+    (cd <host dir> && COPYFILE_DISABLE=1 tar -cf - <files>) | sbox exec -i $name tar -C $WORK_DIR/<dir> -xf -
 EOF
 }
 
