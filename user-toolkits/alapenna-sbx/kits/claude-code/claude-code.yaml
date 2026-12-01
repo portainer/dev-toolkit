@@ -12,15 +12,16 @@
 #   file (sbx only provides tokens, expiry and scopes). Even empty, they make
 #   Claude Code resolve the subscription itself, so /status shows it in
 #   sandboxes that never ran /login.
-# - Session history lives on persistent volumes (survives recreation).
+# - No persistent volumes: session history lives on the sandbox's disk, so it
+#   survives stop/start and goes with the sandbox on `sbx rm` / recreate (sbx
+#   can't remove a local volume@1, docker/sbx-releases#842).
 # - Auto-update stays on: `version` is the baseline; updates land in
 #   ~/.local/bin/claude, which is ahead of /usr/local/bin in PATH.
 schemaVersion: "3"
 displayName: Claude Code (OAuth mixin)
 description: >-
   The Claude Code CLI as a mixin: native binary, claude.ai OAuth with the
-  tokens kept on the host, persistent session history, and the sandbox MCP
-  gateway registered at install.
+  tokens kept on the host, and the sandbox MCP gateway registered at install.
 sourceUrl: https://github.com/anthropics/claude-code
 
 kind: mixin
@@ -93,15 +94,6 @@ capabilities:
               subscriptionType: "${{ kit.args.subscriptionType }}"
               rateLimitTier: "${{ kit.args.rateLimitTier }}"
 
-  # Session transcripts and per-session state survive `sbx env rm` + create
-  # under the same sandbox name.
-  - type: com.docker.sandbox/volume@1
-    config:
-      path: /home/agent/.claude/projects
-  - type: com.docker.sandbox/volume@1
-    config:
-      path: /home/agent/.claude/sessions
-
   - type: com.docker.sandbox/lifecycle@1
     config:
       install:
@@ -124,12 +116,12 @@ capabilities:
           env: [WORKSPACE_DIR]
           description: Seed Claude bypass and trust flags
 
-        # Skills and volume mounts under ~/.claude can leave it root-owned.
+        # The skills mount under ~/.claude can leave it root-owned.
         - command: |
             mkdir -p /home/agent/.claude
-            chown agent:agent /home/agent/.claude /home/agent/.claude/projects /home/agent/.claude/sessions 2>/dev/null || true
+            chown agent:agent /home/agent/.claude
           user: "0"
-          description: Ensure ~/.claude and its volumes are agent-owned
+          description: Ensure ~/.claude is agent-owned
 
         # ~/.claude/settings.json, rewritten on every (re)create. No
         # apiKeyHelper: auth is OAuth only. Personal settings ported from

@@ -11,8 +11,8 @@ Background and the reasons behind each choice are in [`../README.md`](../README.
 
 | Kit | What it adds | Args (default) | Runtime hosts |
 |---|---|---|---|
-| `claude-code` | Claude Code binary, claude.ai OAuth (tokens stay on the host), settings, session volumes | `version` (2.1.314), `model`, `reasoningEffort` | Anthropic API, platform, downloads |
-| `opencode-config` | OpenCode default model, global instructions inline in OpenCode's and Claude's profiles (needs sbx ≥ 0.55), TUI defaults in `cli.json` (theme `orng`, sidebar hidden; TUI changes win), persistent OpenCode data | `model` (`claude-agent/opus`), `smallModel` (`claude-agent/haiku`) | none |
+| `claude-code` | Claude Code binary, claude.ai OAuth (tokens stay on the host), settings | `version` (2.1.314), `model`, `reasoningEffort` | Anthropic API, platform, downloads |
+| `opencode-config` | OpenCode default model, global instructions inline in OpenCode's and Claude's profiles (needs sbx ≥ 0.55), TUI defaults in `cli.json` (theme `orng`, sidebar hidden; TUI changes win) | `model` (`claude-agent/opus`), `smallModel` (`claude-agent/haiku`) | none |
 | `python` | CPython (python-build-standalone) at `/opt/python`, uv | `pythonVersion` (3.14.10), `pbsRelease`, `uvVersion` | PyPI |
 | `bun` | bun, bunx | `version` (1.4.4) | npm registry |
 | `cc` | gcc, libc6-dev, pkg-config (apt at create) | none | none |
@@ -104,8 +104,9 @@ sbx rm t1
 - **Kit args**: `--kit-arg kit.name=value` sets one kit's arg (`kit` is the directory name, e.g.
   `--kit-arg python.pythonVersion=3.12.16`); `--kit-arg name=value` sets it on every kit that
   declares it. Each arg combination is its own cached build.
-- **Volumes** (`volume@1`) belong to the sandbox name: `sbx rm` + create under the same name keeps
-  them (Claude sessions, OpenCode data and its `/connect` state).
+- **No volumes**: these kits declare no `volume@1` (or `host-mount@1`). Everything lives on the
+  sandbox's disk: it survives stop/start, and `sbx rm` or a recreate removes it (Claude sessions,
+  OpenCode data, worktrees and `/connect` state). See "Writing kits" for why.
 - **Logs**: install hooks under `/var/log/sbx-kits/`, startup hooks in
   `/var/log/sbx-kit-startup.log`.
 
@@ -138,6 +139,12 @@ With the sandbox builder, `sbx create` prints the full BuildKit log inline. If s
   root install hook instead.
 - **Arg references** (`${{ kit.args.x }}`) are safe in `provides`, hook commands, `env:` and
   `buildArg:`; keep them out of `agent-context` text.
+- **Don't declare `volume@1`**: local sbx keeps block volumes after `sbx rm`, keyed on sandbox
+  name, kit source and path, and has no command to remove one (`sbx volume` is cloud-only;
+  docker/sbx-releases#842, sbx v0.55). Every test sandbox or kit-path change leaves one behind,
+  holding whatever it stored (agent sessions included), until a full `sbx reset`. A volume with
+  no `size` gets 512m. `host-mount@1` is removable but puts sandbox-written files on the Mac,
+  shared by every sandbox using the kit unless the env file binds a directory (`mounts:`).
 
 ### Swift specifics
 

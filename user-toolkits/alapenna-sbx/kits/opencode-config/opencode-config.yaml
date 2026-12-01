@@ -9,25 +9,27 @@
 #   Replaces the /etc/alapenna/INSTRUCTIONS.md hook + imports of kit 1.0.0.
 # - opencode.json is deep-merged with jq, never overwritten: the workload's
 #   startup hook merges the MCP gateway entry into the same file.
-# - OpenCode's data dir (sessions, worktrees, auth.json) is a persistent
-#   volume, so worktrees and history survive `sbx env rm` + create.
+# - No persistent volume: OpenCode's data dir (sessions, worktrees, auth.json)
+#   lives on the sandbox's disk, so it survives stop/start and goes with the
+#   sandbox on `sbx rm` / recreate (sbx can't remove a local volume@1,
+#   docker/sbx-releases#842).
 # - OpenCode's built-in web search is off (`websearch: false`): its default
 #   provider sends queries keyless to agent.tinyfish.ai, which the policy
 #   blocks anyway. Claude Agent sessions keep Claude's own web search.
 # - TUI defaults (theme `orng`, sidebar hidden) are merged into cli.json,
 #   OpenCode v2's terminal settings file, under any values already there, so
 #   changes made in the TUI win. Not OPENCODE_CLI_CONFIG_CONTENT: it would
-#   override cli.json and undo those changes. ~/.config/opencode is not on
-#   the volume, so a recreate starts again from these defaults.
+#   override cli.json and undo those changes. A recreate starts again from
+#   these defaults.
 # Skills and the Linear MCP are set up separately (sbx skills / sbx mcp).
 schemaVersion: "3"
 displayName: OpenCode config (alapenna)
 description: >-
-  Default model, global instructions and persistent OpenCode data for the
-  opencode workload.
+  Default model, global instructions and TUI defaults for the opencode
+  workload.
 
 kind: mixin
-version: "1.2.0"
+version: "1.3.0"
 provides: ["opencode-config"]
 
 args:
@@ -41,10 +43,6 @@ args:
     description: OpenCode small_model (titles, summaries); empty keeps OpenCode's default
 
 capabilities:
-  - type: com.docker.sandbox/volume@1
-    config:
-      path: /home/agent/.local/share/opencode
-
   - type: com.docker.sandbox/lifecycle@1
     config:
       install:

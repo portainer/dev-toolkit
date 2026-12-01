@@ -33,11 +33,16 @@
 #   sbox env <sandbox> <plan|create|rm> [args]
 #                          the same files and kits arg for another `sbx env`
 #                          subcommand (sbx needs the same paths every time)
-#   sbox init [<project dir>] [--profile <p>] [--keys <key>,<key>]
+#   sbox init [<project dir>] [--profile <p>] [--keys <key>,<key>] [--yes]
 #                          bind the project's sandbox (name read from its
 #                          sbxenv.yaml) to a profile (default: personal),
 #                          creating the profile from --keys if missing (the
-#                          first key signs git commits/tags)
+#                          first key signs git commits/tags). Re-running it
+#                          on a bound sandbox that exists is destructive:
+#                          after a y/N (--yes skips it), the sandbox is
+#                          removed with everything in it (a mountless
+#                          clone, agent sessions, sandbox-scoped secrets);
+#                          `sbox <sandbox>` then creates it afresh
 #   sbox rm-binding <sandbox>          remove a sandbox from sandboxes.conf
 #   sbox exec [flags] <sandbox> [cmd…]  sbx exec … with the sandbox's agent;
 #                          flags such as -it go before the name
@@ -56,6 +61,11 @@
 # Keys are added without -c (no confirmation) and with a -t lifetime; on
 # macOS their passphrases come from the Keychain (--apple-use-keychain).
 # Runs under macOS's /bin/bash 3.2.
+#
+# No persistent storage: kits declare no volume@1 (sbx can't remove a local
+# one, docker/sbx-releases#842), so everything in a sandbox goes with it on
+# removal. Mountless projects clone into /home/agent/workspace, where the
+# agent starts.
 
 set -euo pipefail
 
@@ -80,6 +90,8 @@ if [ -n "${SBOX_KITS:-}" ]; then
   KITS_DIR=$(cd "$SBOX_KITS" && pwd -P)
 fi
 PERSONAL_ENV=$TOOLKIT_DIR/sbxenv.personal.yaml
+# Where a mountless project is cloned: the workload's start directory.
+WORK_DIR=/home/agent/workspace
 
 if [ "$(uname -s)" = Darwin ]; then
   # Apple's builds: Homebrew OpenSSH has no Keychain support.
@@ -349,13 +361,69 @@ EOF
   mv "$tmp" "$conf"
 }
 
+# True when an env file declares a top-level workspace (a host mount).
+env_has_workspace() {
+  grep -q '^workspace:' "$1"
+}
+
+# Prints what isn't pushed in a mountless sandbox's clone: changed files,
+# stashes, commits on no remote branch. Empty when all is pushed or there is
+# no clone. Fails when the sandbox can't be reached.
+unpushed_work() {
+  local sock=$1 name=$2
+  SSH_AUTH_SOCK=$sock SBOX_ACTIVE=1 "$SBX" exec "$name" sh -c '
+    cd '"$WORK_DIR"' 2>/dev/null && [ -d .git ] || exit 0
+    git status --short
+    git stash list
+    git log --branches --not --remotes --oneline
+  ' </dev/null
+}
+
+# Removes a bound sandbox, after a y/N unless $2 is 1. Uses the current
+# binding: sbx env rm needs the same files the sandbox was created with.
+remove_sandbox() {
+  local name=$1 yes=$2 entry dir sock work="" ans
+  entry=$(sandbox_entry "$name")
+  dir=$(expand_path "${entry#* }")
+  sock=$(ensure_agent "${entry%% *}")
+
+  if [ -n "$dir" ] && [ -f "$dir/sbxenv.yaml" ] && ! env_has_workspace "$dir/sbxenv.yaml"; then
+    if work=$(unpushed_work "$sock" "$name"); then
+      [ -z "$work" ] || printf 'sbox: not pushed in %s (lost with the sandbox):\n%s\n' "$WORK_DIR" "$work" >&2
+    else
+      note "couldn't check $WORK_DIR for unpushed work"
+    fi
+  fi
+
+  if [ "$yes" != 1 ]; then
+    [ -t 0 ] || die "re-init removes sandbox '$name': confirm in a terminal, or pass --yes"
+    printf "sbox: re-init removes sandbox '%s' and everything in it: a mountless clone, agent sessions, OpenCode worktrees, sandbox-scoped secrets (e.g. github). Continue? [y/N] " "$name" >&2
+    read -r ans || ans=""
+    case $ans in y|Y|yes|YES) ;; *) die "cancelled; sandbox '$name' left as is" ;; esac
+  fi
+
+  SSH_AUTH_SOCK=$sock SBOX_ACTIVE=1 "$SBX" stop "$name" </dev/null >&2 || true
+  if [ -n "$dir" ]; then
+    # Subshell: env_prepare cd's and sets globals.
+    (
+      env_prepare "$name"
+      SSH_AUTH_SOCK=$ENV_SOCK SBOX_ACTIVE=1 "$SBX" env rm --force "${ENV_ARGS[@]}" </dev/null >&2
+    ) || die "sbx env rm failed; sandbox '$name' may still exist (binding unchanged)"
+  else
+    SSH_AUTH_SOCK=$sock SBOX_ACTIVE=1 "$SBX" rm --force "$name" </dev/null >&2 ||
+      die "sbx rm failed; sandbox '$name' may still exist (binding unchanged)"
+  fi
+  note "removed sandbox '$name'"
+}
+
 cmd_init() {
-  local dir=. profile=personal keys="" file name entry pfile key k sock
+  local dir=. profile=personal keys="" yes=0 file name pfile key k sock keylist=()
   while [ $# -gt 0 ]; do
     case $1 in
       --profile) [ $# -ge 2 ] || die "--profile needs a value"; profile=$2; shift 2 ;;
       --keys) [ $# -ge 2 ] || die "--keys needs a value"; keys=$2; shift 2 ;;
-      -*) die "unknown option $1 (usage: sbox init [<dir>] [--profile <p>] [--keys <k>,<k>])" ;;
+      --yes) yes=1; shift ;;
+      -*) die "unknown option $1 (usage: sbox init [<dir>] [--profile <p>] [--keys <k>,<k>] [--yes])" ;;
       *) dir=$1; shift ;;
     esac
   done
@@ -368,26 +436,32 @@ cmd_init() {
   [ -n "$name" ] || die "$file has no top-level name:"
   case $name in *[!A-Za-z0-9._-]*) die "unexpected sandbox name '$name' in $file" ;; esac
 
-  if entry=$(sandbox_entry "$name"); then
-    [ "${entry%% *}" = "$profile" ] ||
-      die "sandbox '$name' is already bound to profile '${entry%% *}'; sbox rm-binding $name first"
-  fi
-
+  # Everything is checked before a bound sandbox is removed.
   pfile=$CONFIG_DIR/profiles/$profile
   if [ -f "$pfile" ]; then
     [ -z "$keys" ] || die "profile '$profile' exists ($pfile); edit it instead of passing --keys"
   else
     [ -n "$keys" ] || die "profile '$profile' doesn't exist: pass --keys <key>,<key> (GitHub key first)"
-    mkdir -p "$CONFIG_DIR/profiles"
-    : >"$pfile.tmp"
     k=$keys
     while [ -n "$k" ]; do
       key=${k%%,*}
       [ "$key" = "$k" ] && k="" || k=${k#*,}
       [ -n "$key" ] || continue
-      [ -f "$(expand_path "$key")" ] || { rm -f "$pfile.tmp"; die "key not found: $key"; }
-      printf '%s\n' "$key" >>"$pfile.tmp"
+      [ -f "$(expand_path "$key")" ] || die "key not found: $key"
+      keylist+=("$key")
     done
+    [ "${#keylist[@]}" -gt 0 ] || die "--keys lists no key"
+  fi
+
+  if sandbox_entry "$name" >/dev/null && "$SBX" inspect "$name" >/dev/null 2>&1; then
+    remove_sandbox "$name" "$yes"
+  elif "$SBX" inspect "$name" >/dev/null 2>&1; then
+    note "warning: a sandbox '$name' exists but isn't bound; sbox $name will attach to it as is (remove it first for a fresh one: command sbx rm $name)"
+  fi
+
+  if [ ! -f "$pfile" ]; then
+    mkdir -p "$CONFIG_DIR/profiles"
+    printf '%s\n' "${keylist[@]}" >"$pfile.tmp"
     mv "$pfile.tmp" "$pfile"
     note "created profile '$profile' ($pfile); its first key signs git commits and tags"
   fi
@@ -407,6 +481,11 @@ cmd_init() {
 sbox: next:
   sbox $name          # create or attach (sbx env run in $dir)
   secrets the project needs, e.g.: sbx secret set github --sandbox $name
+EOF
+  env_has_workspace "$file" || cat >&2 <<EOF
+  mountless: clone into $WORK_DIR (where the agent starts), e.g.:
+    sbox env $name create
+    sbox exec $name git clone --recurse-submodules <repo> $WORK_DIR </dev/null
 EOF
 }
 

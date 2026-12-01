@@ -31,10 +31,16 @@ Host setup and daily use: to be written.
   the project directory from the first file, so project files resolve paths from themselves
   (`workspace: .`, `${{ env.fileDir }}`), never `env.projectDir`.
 - **Mountless by default; a host mount only where host tooling must operate on the files**
-  (Xcode projects, and this toolkit, whose kits the Mac's sbx builds). Mountless sandboxes keep
-  their clone on a volume and get work out with `git push`. A mounted checkout is treated as
-  untrusted on the Mac: no Mac-side git or editor git integration in it while a sandbox writes
-  to it.
+  (Xcode projects, and this toolkit, whose kits the Mac's sbx builds). Mountless sandboxes clone
+  the project into `/home/agent/workspace`, where the agent starts, and get work out with
+  `git push`. A mounted checkout is treated as untrusted on the Mac: no Mac-side git or editor
+  git integration in it while a sandbox writes to it.
+- **No persistent storage**: no kit declares a `volume@1` or `host-mount@1`, so a sandbox's
+  clone, agent sessions and worktrees live on its own disk and go with it. Local sbx keeps
+  volumes after `sbx rm` with no way to remove one (docker/sbx-releases#842), and a host mount
+  puts sandbox-written files on the Mac. One sandbox per project: re-running `sbox init` on it
+  removes it (after a y/N listing anything not pushed), and the next `sbox <sandbox>` creates it
+  afresh.
 - **This toolkit runs from a stable clone** at `~/.sbox/toolkit`, outside every mounted
   directory and updated only after review (fetch, read the diff, fast-forward). Everyday
   sandboxes take their kits from it; test sandboxes use a dev checkout's kits through
