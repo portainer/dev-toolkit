@@ -48,7 +48,9 @@ Host setup and daily use: to be written.
 - **SSH: one `ssh-agent` per profile**, each with its own socket and key subset. sbx forwards
   the agent of whichever client last created, started or joined a sandbox, sandbox-wide, so
   `sbox` sets `SSH_AUTH_SOCK` before every create, start, attach or exec, and a sandbox always
-  uses the same profile. Keys get a `-t` lifetime instead of `ssh-add -c` confirmation.
+  uses the same profile. No `ssh-add -c` confirmation (friction) and, for now, no key
+  lifetime: a fixed `-t` counted from load time expired keys mid-session
+  (`SBOX_KEY_LIFETIME` sets one).
 - **Commit and tag signing over SSH** through the forwarded agent (`gpg.format ssh`); the
   private key never enters the VM. Official kits are reused rather than forked: `sbx/github-ssh`,
   `sbx/git-identity`, and upstream `examples/git-signing` vendored verbatim.

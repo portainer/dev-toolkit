@@ -54,12 +54,15 @@
 #   sbox shell-init        zsh/bash function refusing bare `sbx` on bound
 #                          sandboxes: eval "$(sbox shell-init)" in ~/.zshrc
 #
-# Env: SBOX_KEY_LIFETIME (default 8h), SBOX_AGENT_DIR (default ~/.sbox/agents),
+# Env: SBOX_KEY_LIFETIME (default none), SBOX_AGENT_DIR (default ~/.sbox/agents),
 # SBOX_KITS (kits directory instead of this toolkit's, for test sandboxes:
 # run sbox from the stable clone, point SBOX_KITS at the dev checkout's kits),
 # SBOX_NO_ATTACH_FALLBACK=1 (always `sbx env run`, to check the sbx fix).
-# Keys are added without -c (no confirmation) and with a -t lifetime; on
-# macOS their passphrases come from the Keychain (--apple-use-keychain).
+# Keys are added without -c (no confirmation) and, by default, without a
+# lifetime: a fixed -t counted from load time expired keys in the middle of
+# attached sessions. They stay until the agent stops; SBOX_KEY_LIFETIME
+# (ssh-agent time format, e.g. 12h) brings one back. On macOS their
+# passphrases come from the Keychain (--apple-use-keychain).
 # Runs under macOS's /bin/bash 3.2.
 #
 # No persistent storage: kits declare no volume@1 (sbx can't remove a local
@@ -71,7 +74,8 @@ set -euo pipefail
 
 CONFIG_DIR=${SBOX_CONFIG:-$HOME/.sbox/config}
 AGENT_DIR=${SBOX_AGENT_DIR:-$HOME/.sbox/agents}
-LIFETIME=${SBOX_KEY_LIFETIME:-8h}
+LIFETIME_FLAGS=()
+[ -n "${SBOX_KEY_LIFETIME:-}" ] && LIFETIME_FLAGS=(-t "$SBOX_KEY_LIFETIME")
 SBX=${SBOX_SBX:-sbx}
 
 # This toolkit's directory, following symlinks to the script (bash 3.2: no
@@ -163,7 +167,7 @@ ensure_agent() {
   if [ "$rc" -eq 2 ]; then
     # No agent answering on the socket (never started, or stale).
     rm -f "$sock"
-    "$SSH_AGENT" -a "$sock" -t "$LIFETIME" >/dev/null
+    "$SSH_AGENT" -a "$sock" ${LIFETIME_FLAGS[@]+"${LIFETIME_FLAGS[@]}"} >/dev/null
     note "started agent '$profile' ($sock)"
   fi
 
@@ -178,7 +182,7 @@ ensure_agent() {
   done < <(profile_keys "$profile")
 
   if [ "${#missing[@]}" -gt 0 ]; then
-    SSH_AUTH_SOCK=$sock "$SSH_ADD" ${ADD_FLAGS[@]+"${ADD_FLAGS[@]}"} -t "$LIFETIME" "${missing[@]}" >&2
+    SSH_AUTH_SOCK=$sock "$SSH_ADD" ${ADD_FLAGS[@]+"${ADD_FLAGS[@]}"} ${LIFETIME_FLAGS[@]+"${LIFETIME_FLAGS[@]}"} "${missing[@]}" >&2
   fi
 
   # Keys outside the profile (added by hand) would reach the sandbox too.
